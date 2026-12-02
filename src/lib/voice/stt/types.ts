@@ -43,6 +43,11 @@ export interface SttSession {
   /** Drop buffered audio (streaming providers). Called after agent speech ends. */
   clearInputBuffer?(): void;
   /**
+   * Finished text no finalize has claimed — heard while no caller turn was open — and empty the
+   * buffer. Returns "" while a finalize is pending, since that finalize will claim it.
+   */
+  takeUnclaimedText?(): string;
+  /**
    * Conversation context for providers that use it (Fish realtime): the agent's lines, so short
    * replies like "the second one" are recognised in context.
    */

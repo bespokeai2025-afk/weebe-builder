@@ -170,6 +170,7 @@ describe("finished STT segments before the endpoint", () => {
     s.sttCaps = caps;
     s.callerSpeaking = true;
     s.finalSegmentsThisUtterance = [];
+    Object.assign(s, { pendingUtteranceFrames: [], unclaimedWordsTimer: null, closed: false });
     s.onCallerPartial = (text, opts) => seen.push({ text, stable: !!opts?.alreadyStable });
     return { s, seen };
   }
@@ -199,6 +200,11 @@ describe("finished STT segments before the endpoint", () => {
     s.callerSpeaking = false;
     s.onCallerSegmentFinal("Yes.");
     expect(seen).toEqual([]);
+    // Not part of any utterance, so it is not thrown away either: it waits to see whether a
+    // caller turn claims it, and otherwise becomes the caller's turn itself.
+    const timer = (s as unknown as { unclaimedWordsTimer: ReturnType<typeof setTimeout> | null }).unclaimedWordsTimer;
+    expect(timer).not.toBeNull();
+    clearTimeout(timer!);
   });
 });
 

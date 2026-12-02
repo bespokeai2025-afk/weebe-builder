@@ -250,9 +250,10 @@ class DeepgramSttSession implements SttSession {
     resolve(this.drain());
   }
 
-  private sendPcm(frame: Buffer): void {
+  /** `live`: streamed as the caller speaks. Re-sent frames (`live` false) must not mark the next burst as streamed. */
+  private sendPcm(frame: Buffer, live = true): void {
     if (!this.socketOpen() || frame.byteLength === 0) return;
-    this.appendedThisUtterance = true;
+    if (live) this.appendedThisUtterance = true;
     this.ws.send(frame, { binary: true });
   }
 
@@ -283,8 +284,14 @@ class DeepgramSttSession implements SttSession {
       );
     }
 
-    if (!this.appendedThisUtterance) {
-      for (const frame of frames) this.sendPcm(frame);
+    // Read and clear the flag now, not when the flush returns. Bursts are finalized one after
+    // another, so the caller's next burst can stream while this flush is still out; clearing the
+    // flag afterwards wiped that burst's mark, and its own finalize then sent its audio a second
+    // time — the recogniser heard it twice ("Bad news. Bad news.").
+    const streamedLive = this.appendedThisUtterance;
+    this.appendedThisUtterance = false;
+    if (!streamedLive) {
+      for (const frame of frames) this.sendPcm(frame, false);
     }
 
     const flushed = await new Promise<string>((resolve) => {
@@ -305,8 +312,18 @@ class DeepgramSttSession implements SttSession {
       }, FINALIZE_TIMEOUT_MS);
     });
 
-    this.appendedThisUtterance = false;
     return applyKeywordBoost(flushed, this.options.keywords);
+  }
+
+  /**
+   * Finished text no finalize has claimed: words the recogniser heard while no caller turn was
+   * open (the speech detector missed a quiet reply, or the last piece landed after the flush).
+   * Left in place they were prepended to the caller's next turn. Empty while a flush is pending —
+   * that flush will claim them.
+   */
+  takeUnclaimedText(): string {
+    if (this.pendingFlush) return "";
+    return applyKeywordBoost(this.drain(), this.options.keywords);
   }
 
   close(): void {

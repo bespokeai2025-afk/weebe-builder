@@ -117,6 +117,12 @@ export function exportAgentJson(
     conversation_flow_id: cfId,
     version: (rawCf.version as number) ?? 0,
     global_prompt: settings.globalPrompt,
+    // The builder's Temperature slider is the setting people edit; it used to be dropped here, so
+    // a fresh flow always went out at 0 and an imported one kept its original value. Retell takes
+    // 0–1. WEBEE Native reads the slider directly (graph-agent), so its full 0–2 range still applies.
+    ...(typeof settings.temperature === "number" && Number.isFinite(settings.temperature)
+      ? { model_temperature: Math.min(1, Math.max(0, settings.temperature)) }
+      : {}),
     nodes: flowNodes,
     start_node_id: startNode?.id ?? flowNodes[0]?.id ?? "",
     start_speaker: settings.startSpeaker ?? rawCf.start_speaker ?? "agent",

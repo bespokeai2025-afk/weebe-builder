@@ -12,6 +12,8 @@ export interface SpeculativeFlatOptions {
   history: ChatMsg[];
   partialUserText: string;
   provider?: import("../llm/gpt").VoiceLlmProvider;
+  /** The agent's reply temperature — the early reply must sound like the one it stands in for. */
+  temperature?: number;
   /** Tokens the request used — the call's cost meter. */
   onUsage?: (usage: import("../usage-meter.shared").LlmUsage) => void;
 }
@@ -34,6 +36,7 @@ export function startSpeculativeFlat(options: SpeculativeFlatOptions): Speculati
         model: options.model,
         apiKey: options.apiKey,
         provider: options.provider,
+        temperature: options.temperature,
         signal: ctrl.signal,
         maxTokens: 80,
         onUsage: options.onUsage,

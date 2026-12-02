@@ -102,6 +102,8 @@ export class DeepgramFluxSession implements SttSession {
   private reconnecting: Promise<void> | null = null;
   /** True when this utterance's frames were streamed on the current socket. */
   private appendedThisUtterance = false;
+  /** Whether the flush now pending had audio behind it (streamed live or re-sent). */
+  private flushHadAudio = false;
   /** A ForceEndTurn was ignored for want of an open turn: end the turn as soon as one opens. */
   private awaitingTurnStart: ReturnType<typeof setTimeout> | null = null;
 
@@ -177,7 +179,7 @@ export class DeepgramFluxSession implements SttSession {
   private onForceEndIgnored(): void {
     if (!this.pendingFlush) return;
     const grace = deepgramFluxTurnStartGraceMs();
-    if (!this.appendedThisUtterance || grace === 0 || this.awaitingTurnStart) {
+    if (!this.flushHadAudio || grace === 0 || this.awaitingTurnStart) {
       if (!this.awaitingTurnStart) this.settle(this.takeTurnText());
       return;
     }
@@ -239,9 +241,10 @@ export class DeepgramFluxSession implements SttSession {
     return this.socketOpen();
   }
 
-  private sendPcm(frame: Buffer): void {
+  /** `live`: streamed as the caller speaks. Re-sent frames (`live` false) must not mark the next burst as streamed. */
+  private sendPcm(frame: Buffer, live = true): void {
     if (!this.socketOpen() || frame.byteLength === 0) return;
-    this.appendedThisUtterance = true;
+    if (live) this.appendedThisUtterance = true;
     this.ws.send(frame, { binary: true });
   }
 
@@ -257,8 +260,14 @@ export class DeepgramFluxSession implements SttSession {
   /** End the turn at the engine's endpoint and return its transcript. */
   async finalizeUtterance(frames: Buffer[]): Promise<string> {
     if (!(await this.ensureConnected())) return this.takeTurnText();
-    // After a reconnect the live audio is gone; send the endpointed frames instead.
-    if (!this.appendedThisUtterance) for (const frame of frames) this.sendPcm(frame);
+    // After a reconnect the live audio is gone; send the endpointed frames instead. The flag is
+    // read and cleared here, not when the flush returns: audio the caller streams while this
+    // flush is out belongs to their next burst, and clearing afterwards made that burst re-send
+    // audio the engine already had.
+    const streamedLive = this.appendedThisUtterance;
+    this.appendedThisUtterance = false;
+    if (!streamedLive) for (const frame of frames) this.sendPcm(frame, false);
+    this.flushHadAudio = streamedLive || frames.length > 0;
     const text = await new Promise<string>((resolve) => {
       // A flush still waiting (its EndOfTurn never came) ends empty, keeping this turn's text.
       const stale = this.pendingFlush;
@@ -274,7 +283,6 @@ export class DeepgramFluxSession implements SttSession {
         if (this.pendingFlush === resolve) this.settle(this.takeTurnText());
       }, FINALIZE_TIMEOUT_MS + deepgramFluxTurnStartGraceMs());
     });
-    this.appendedThisUtterance = false;
     return text;
   }
 

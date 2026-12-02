@@ -23,6 +23,7 @@ import { buildKnowledgeBaseSection, type KbDocLike } from "../../builder/knowled
 import type { ConversationFlow, VariableValue } from "../graph/types";
 import { buildLanguageLockInstruction } from "../language-lock.shared";
 import { resolveCallVoiceId } from "../call-voice-profile.shared";
+import { resolveSpeechTemperature } from "../speech-temperature.shared";
 import {
   resolveWebeeClassifierModel,
   resolveWebeeOpenAiClassifierModel,
@@ -259,7 +260,7 @@ export async function buildGraphRuntime(
       defaultModel: configuredModel,
       classifierModel,
       openAiClassifierModel: resolveWebeeOpenAiClassifierModel(settings),
-      temperature: typeof flow.model_temperature === "number" ? flow.model_temperature : undefined,
+      temperature: resolveSpeechTemperature(settings, flow.model_temperature),
       // One agent's calls share the same long system prefix; one key keeps them on one cache.
       promptCacheKey: options.agentId ? `webee-agent-${options.agentId}` : undefined,
       onUsage: options.onLlmUsage,

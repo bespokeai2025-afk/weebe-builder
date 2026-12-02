@@ -45,6 +45,8 @@ import { resolveCartesiaTtsModel } from "../providers/cartesia.config.shared";
 import { openAiServiceTier } from "../engine-config.shared";
 import { shouldFlushTtsPhrase } from "../tts/phrase-chunking.shared";
 import { callerMidUtterance, startedDuringPlayback } from "../listen-reset.shared";
+import { isCallerInterruption } from "../barge-in.shared";
+import { resolveSpeechTemperature } from "../speech-temperature.shared";
 import { CallUsageMeter } from "../usage-meter.shared";
 import { resolveDeepgramSttModel } from "../providers/deepgram.config.shared";
 import { cartesiaSttSupportsKeyterms, resolveCartesiaSttModel } from "../providers/cartesia.config.shared";
@@ -86,6 +88,7 @@ import type { NativeCallLifecycle } from "../lifecycle/call-lifecycle";
 import {
   buildLanguageLockInstruction,
   isEnglishOnlyAgent,
+  isLikelyEnglishSttHallucination,
   normalizeEnglishLockedSttText,
   resolveSttLanguageCode,
 } from "../language-lock.shared";
@@ -154,6 +157,12 @@ const COMMIT_READY_STABLE_MS = 100;
 const PARTIAL_MIN_CHARS = 4;
 /** ~600ms of mic audio at the browser's 50ms frames — enough to cover VAD confirmation lag plus onset. */
 const WITHHELD_STT_FRAMES_MAX = 12;
+/**
+ * How long words heard with no caller turn open wait for one to claim them before they are taken
+ * as the caller's turn themselves. Longer than the recogniser's own segment pause (≈250 ms) so a
+ * reply the speech detector did catch is claimed by its finalize first.
+ */
+const UNCLAIMED_WORDS_WAIT_MS = 600;
 /**
  * How many times one utterance may fan out speculative generation before the endpoint.
  *
@@ -380,6 +389,15 @@ export class CascadeSession {
   private agentAudioStartedAt = 0;
   /** Set when sustained caller speech triggered barge-in on this utterance. */
   private callerBargeIn = false;
+  /**
+   * The caller's voice is clearly over the agent's (barge-in candidate): their audio goes to the
+   * recogniser, so the agent can stop the moment real words come back instead of after they finish.
+   */
+  private bargeInListening = false;
+  /** The line the agent is speaking now, as handed to the voice — echo is checked against it. */
+  private speakingText = "";
+  /** Waiting to see whether words heard with no caller turn open get claimed by one. */
+  private unclaimedWordsTimer: ReturnType<typeof setTimeout> | null = null;
   /** Active agent speech — may outlive the caller turn that triggered it. */
   private activeSpeak: { turn: Turn; responseId: number } | null = null;
   /** Graph is blocked on caller input — accept speech even during agent playback. */
@@ -861,8 +879,9 @@ export class CascadeSession {
     const agentBlockingMic =
       (this.agentSpeaking || this.activeSpeak !== null) &&
       !this.awaitingCallerInput &&
-      !this.callerBargeIn;
-    const blockSttDuringIntro = this.inPromptOpeningGrace() && !this.callerBargeIn;
+      !this.callerBargeIn &&
+      !this.bargeInListening;
+    const blockSttDuringIntro = this.inPromptOpeningGrace() && !this.callerBargeIn && !this.bargeInListening;
     if (!agentBlockingMic && !blockSttDuringIntro) {
       // The gate above exists so the agent's own voice does not reach STT. But the VAD only
       // confirms the caller has started a few frames after they actually did, so by the time the
@@ -1218,6 +1237,10 @@ export class CascadeSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.unclaimedWordsTimer) {
+      clearTimeout(this.unclaimedWordsTimer);
+      this.unclaimedWordsTimer = null;
+    }
     this.tts?.releaseCall?.();
     this.clearUtteranceCoalesce();
     this.clearPartialStability();
@@ -1266,6 +1289,12 @@ export class CascadeSession {
    * partials start from those instead (`SttCapabilities`).
    */
   private onCallerSegmentFinal(raw: string): void {
+    // Words with no caller turn open: the speech detector missed the reply (a quiet "Bad news"), or
+    // its last piece came after the flush. They used to wait in the recogniser and come out at the
+    // front of the caller's next turn — after they had said it again: "Bad news. Bad news."
+    if (!this.callerSpeaking && this.pendingUtteranceFrames.length === 0 && raw.trim()) {
+      this.scheduleUnclaimedWordsCheck();
+    }
     // Also on providers that stream partials. Deepgram does, but a one-word reply ("Yes") often
     // comes back only as a finished segment, with no partial before it — and that segment used to
     // be dropped here, so nothing started before the endpoint and the whole reply waited for it:
@@ -1285,6 +1314,51 @@ export class CascadeSession {
    * since the last finished segment (it restarts there), so on its own it is the end of what was
    * said, not all of it — a reply started from it could never match the final transcript.
    */
+  /**
+   * Stop the agent as soon as the recogniser returns words that are the caller's, not the agent's
+   * echo. Before this, the agent kept talking until the caller had finished, the end-of-speech
+   * wait had run and the transcript was back — talking over them for a second or more.
+   */
+  private maybeInterruptOnWords(heard: string): boolean {
+    if (!this.bargeInListening || this.callerBargeIn) return false;
+    if (!this.runtime.interruption.interruptibleResponse || !this.bargeInActive) return false;
+    if (
+      !isCallerInterruption({
+        heard,
+        speakingLine: this.speakingText,
+        previousLine: this.lastAgentText,
+        inOpeningGrace: this.inPromptOpeningGrace(),
+        looksLikeHallucination: this.englishTurnRules && isLikelyEnglishSttHallucination(heard),
+      })
+    ) {
+      return false;
+    }
+    console.log(`${this.log} caller interrupted — stopping agent audio on words: "${heard.slice(0, 60)}"`);
+    this.callerBargeIn = true;
+    this.pendingDuplexUserText = null;
+    this.cancelTurn("caller interrupted");
+    return true;
+  }
+
+  private scheduleUnclaimedWordsCheck(): void {
+    if (this.unclaimedWordsTimer || this.closed) return;
+    const heardAt = Date.now();
+    this.unclaimedWordsTimer = setTimeout(() => {
+      this.unclaimedWordsTimer = null;
+      // A turn opened meanwhile — its finalize claims the words, as one turn.
+      if (this.closed || this.callerSpeaking || this.pendingUtteranceFrames.length > 0) return;
+      const text = this.stt?.takeUnclaimedText?.()?.trim() ?? "";
+      if (!text) return;
+      console.log(`${this.log} words heard with no caller turn open — taking them as the caller's turn: "${text.slice(0, 60)}"`);
+      this.turnPipeline = this.turnPipeline
+        .then(() => this.processTurn([], Date.now(), null, heardAt, [Promise.resolve(text)]))
+        .catch((err: Error) => {
+          console.error(`${this.log} processTurn unhandled: ${err.message}`);
+          this.endPlayback();
+        });
+    }, UNCLAIMED_WORDS_WAIT_MS);
+  }
+
   private withFinishedSegments(partial: string): string {
     if (!this.sttCaps.segmentFinalsBeforeEndpoint || this.finalSegmentsThisUtterance.length === 0) {
       return partial;
@@ -1295,6 +1369,7 @@ export class CascadeSession {
   private onCallerPartial(raw: string, opts: { alreadyStable?: boolean } = {}): void {
     const normalized = normalizeEnglishLockedSttText(raw.trim(), this.sttLanguage);
     if (!normalized || normalized.length < 2) return;
+    if (this.maybeInterruptOnWords(normalized)) return;
 
     const target = this.graphVm?.peekSpeechWarmTarget(normalized) ?? null;
     const destKey =
@@ -1480,6 +1555,7 @@ export class CascadeSession {
       history: this.history,
       partialUserText: partial,
       provider: resolveWebeeLlmProvider(this.config.settings),
+      temperature: resolveSpeechTemperature(this.config.settings),
       onUsage: (u) => this.usage.addLlm(u, "speech"),
     });
     this.markUtterance("speculative_llm_start");
@@ -1666,6 +1742,7 @@ export class CascadeSession {
         model,
         apiKey: self.config.apiKey,
         provider: resolveWebeeLlmProvider(self.config.settings),
+        temperature: resolveSpeechTemperature(self.config.settings),
         signal: t.ctrl.signal,
         onUsage: (u) => self.usage.addLlm(u, "speech"),
       })) {
@@ -1962,6 +2039,10 @@ export class CascadeSession {
     );
     this.agentPcmBytesThisUtterance = 0;
     this.agentAudioStartedAt = 0;
+    this.speakingText = typeof source === "string" ? source : "";
+    const noteSpoken = (piece: string) => {
+      this.speakingText += piece;
+    };
     // Both paths get the same treatment: symbol/abbreviation spelling-out, then the agent's
     // pronunciation dictionary rendered for this voice. A streamed reply used to skip both.
     const pronunciation = (this.config.settings?.pronunciationDictionary ?? []) as PronunciationEntry[];
@@ -1998,6 +2079,7 @@ export class CascadeSession {
             let marked = false;
             for await (const piece of src) {
               meterTts(piece);
+              noteSpoken(piece);
               if (!marked) {
                 buffered += piece;
                 if (shouldFlushTtsPhrase(buffered, false)) {
@@ -2750,6 +2832,7 @@ export class CascadeSession {
       case "discarded":
         this.callerSpeaking = false;
         this.utteranceLoud = false;
+        this.bargeInListening = false;
         if (this.pendingUtteranceFrames.length === 0) {
           this.utteranceSpeechStartAt = null;
           // Segments of a false start; kept while an earlier burst of this utterance is pending.
@@ -2778,6 +2861,7 @@ export class CascadeSession {
         );
         this.callerSpeaking = false;
         this.utteranceLoud = false;
+        this.bargeInListening = false;
         this.speechFrames = 0;
         this.pendingUtteranceFrames.push(...event.frames);
         this.requestBurstTranscript(event.frames);
@@ -2795,10 +2879,12 @@ export class CascadeSession {
       this.speechFrames === bargeFrames &&
       this.shouldAbortTurn(this.lastSpeechRms)
     ) {
-      // Do not cancel TTS on VAD alone — speaker echo looks like loud speech.
-      // processTurn interrupts only after STT returns real words.
+      // Do not cancel TTS on VAD alone — speaker echo looks like loud speech. Let the recogniser
+      // hear the caller now (their withheld opening is replayed first), and stop the agent the
+      // moment it returns real words that are not its own echo (`maybeInterruptOnWords`).
+      this.bargeInListening = true;
       console.log(
-        `${this.log} barge-in candidate rms=${Math.round(this.lastSpeechRms)} frames=${bargeFrames} — waiting for STT`,
+        `${this.log} barge-in candidate rms=${Math.round(this.lastSpeechRms)} frames=${bargeFrames} — listening for words`,
       );
     }
   }
