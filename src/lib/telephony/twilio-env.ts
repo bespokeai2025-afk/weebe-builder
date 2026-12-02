@@ -57,10 +57,13 @@ export function resolvePublicHost(): string {
     process.env.PUBLIC_BASE_URL?.trim() ||
     process.env.WEBEE_PUBLIC_URL?.trim() ||
     process.env.PUBLIC_URL?.trim() ||
+    // The app-wide setting invites and notifications already use — one address for everything.
+    process.env.PUBLIC_APP_URL?.trim() ||
+    process.env.VITE_PUBLIC_APP_URL?.trim() ||
     (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : "");
   if (!host) {
     throw new Error(
-      "No public URL configured. Set PUBLIC_BASE_URL so Twilio can reach the inbound webhook.",
+      "No public URL configured. Set PUBLIC_BASE_URL (e.g. https://webeesmartdash.com) so Twilio can reach the inbound webhook.",
     );
   }
   return host.replace(/\/$/, "");

@@ -67,7 +67,7 @@ async function signedUrl(path: string | null | undefined, downloadAs?: string): 
  * a link copied on a dev or preview server must still work for the client.
  */
 function publicFormUrl(token: string): string {
-  const base = (process.env.PUBLIC_APP_URL || process.env.VITE_PUBLIC_APP_URL || "https://webeesmartdash.com").replace(/\/+$/, "");
+  const base = (process.env.PUBLIC_BASE_URL || process.env.PUBLIC_APP_URL || process.env.VITE_PUBLIC_APP_URL || "https://webeesmartdash.com").replace(/\/+$/, "");
   return `${base}/form/${token}`;
 }
 
