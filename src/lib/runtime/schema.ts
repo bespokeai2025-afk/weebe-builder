@@ -18,6 +18,7 @@
  */
 
 import { z } from "zod";
+import type { NodeKind as BuilderNodeKind } from "@/lib/builder/types";
 
 // ─── Version constants ────────────────────────────────────────────────────────
 
@@ -73,7 +74,14 @@ export type RuntimeModelConfig = z.infer<typeof RuntimeModelConfigSchema>;
 
 // ─── Workflow graph ───────────────────────────────────────────────────────────
 
-/** All valid node kinds in the Builder conversation graph. */
+/**
+ * All valid node kinds in the Builder conversation graph.
+ *
+ * Must list every kind the builder can place on the canvas (`NodeKind` in
+ * builder/types.ts). When this fell behind, a flow with a Begin node could not
+ * start a test call at all ("Invalid enum value … received 'begin'"). The
+ * compile-time check below now fails the build if the two lists drift apart.
+ */
 export const NodeKindSchema = z.enum([
   "conversation",
   "function",
@@ -86,8 +94,29 @@ export const NodeKindSchema = z.enum([
   "code",
   "ending",
   "note",
+  "wa_message",
+  "wa_delay",
+  "wa_media",
+  "wa_booking",
+  "wa_start",
+  "wa_wait_reply",
+  "wa_extract_var",
+  "wa_tag",
+  "wa_template",
+  "check_documents",
+  "send_upload_link",
+  "http_request",
+  "begin",
+  "wait",
+  "subagent",
+  "mcp",
 ]);
 export type NodeKind = z.infer<typeof NodeKindSchema>;
+
+// Both directions: a kind the builder has but the schema lacks, or the reverse, is a type error.
+type _SameKinds<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+const _nodeKindsInSync: _SameKinds<NodeKind, BuilderNodeKind> = true;
+void _nodeKindsInSync;
 
 /** Transition edge within a single node's data. */
 const NodeTransitionSchema = z.object({

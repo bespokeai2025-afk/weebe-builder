@@ -30,6 +30,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as UploadTokenRouteImport } from './routes/upload.$token'
 import { Route as SolutionsIndustryRouteImport } from './routes/solutions.$industry'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
+import { Route as FormTokenRouteImport } from './routes/form.$token'
 import { Route as EmailUnsubscribeRouteImport } from './routes/email/unsubscribe'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as ApiVoiceCopilotRouteImport } from './routes/api/voice-copilot'
@@ -58,6 +59,7 @@ import { Route as AuthenticatedEnterpriseRouteImport } from './routes/_authentic
 import { Route as AuthenticatedDataRouteImport } from './routes/_authenticated/data'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedContactsRouteImport } from './routes/_authenticated/contacts'
+import { Route as AuthenticatedClientFormsRouteImport } from './routes/_authenticated/client-forms'
 import { Route as AuthenticatedCampaignsRouteImport } from './routes/_authenticated/campaigns'
 import { Route as AuthenticatedCampaignLeadsRouteImport } from './routes/_authenticated/campaign-leads'
 import { Route as AuthenticatedCallsRouteImport } from './routes/_authenticated/calls'
@@ -462,6 +464,11 @@ const InviteTokenRoute = InviteTokenRouteImport.update({
   path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FormTokenRoute = FormTokenRouteImport.update({
+  id: '/form/$token',
+  path: '/form/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EmailUnsubscribeRoute = EmailUnsubscribeRouteImport.update({
   id: '/email/unsubscribe',
   path: '/email/unsubscribe',
@@ -610,6 +617,12 @@ const AuthenticatedContactsRoute = AuthenticatedContactsRouteImport.update({
   path: '/contacts',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedClientFormsRoute =
+  AuthenticatedClientFormsRouteImport.update({
+    id: '/client-forms',
+    path: '/client-forms',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedCampaignsRoute = AuthenticatedCampaignsRouteImport.update({
   id: '/campaigns',
   path: '/campaigns',
@@ -2357,6 +2370,7 @@ export interface FileRoutesByFullPath {
   '/calls': typeof AuthenticatedCallsRoute
   '/campaign-leads': typeof AuthenticatedCampaignLeadsRoute
   '/campaigns': typeof AuthenticatedCampaignsRoute
+  '/client-forms': typeof AuthenticatedClientFormsRoute
   '/contacts': typeof AuthenticatedContactsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/data': typeof AuthenticatedDataRoute
@@ -2385,6 +2399,7 @@ export interface FileRoutesByFullPath {
   '/api/voice-copilot': typeof ApiVoiceCopilotRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/email/unsubscribe': typeof EmailUnsubscribeRoute
+  '/form/$token': typeof FormTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/solutions/$industry': typeof SolutionsIndustryRoute
   '/upload/$token': typeof UploadTokenRoute
@@ -2705,6 +2720,7 @@ export interface FileRoutesByTo {
   '/calls': typeof AuthenticatedCallsRoute
   '/campaign-leads': typeof AuthenticatedCampaignLeadsRoute
   '/campaigns': typeof AuthenticatedCampaignsRoute
+  '/client-forms': typeof AuthenticatedClientFormsRoute
   '/contacts': typeof AuthenticatedContactsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/data': typeof AuthenticatedDataRoute
@@ -2727,6 +2743,7 @@ export interface FileRoutesByTo {
   '/api/voice-copilot': typeof ApiVoiceCopilotRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/email/unsubscribe': typeof EmailUnsubscribeRoute
+  '/form/$token': typeof FormTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/solutions/$industry': typeof SolutionsIndustryRoute
   '/upload/$token': typeof UploadTokenRoute
@@ -3047,6 +3064,7 @@ export interface FileRoutesById {
   '/_authenticated/calls': typeof AuthenticatedCallsRoute
   '/_authenticated/campaign-leads': typeof AuthenticatedCampaignLeadsRoute
   '/_authenticated/campaigns': typeof AuthenticatedCampaignsRoute
+  '/_authenticated/client-forms': typeof AuthenticatedClientFormsRoute
   '/_authenticated/contacts': typeof AuthenticatedContactsRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/data': typeof AuthenticatedDataRoute
@@ -3075,6 +3093,7 @@ export interface FileRoutesById {
   '/api/voice-copilot': typeof ApiVoiceCopilotRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/email/unsubscribe': typeof EmailUnsubscribeRoute
+  '/form/$token': typeof FormTokenRoute
   '/invite/$token': typeof InviteTokenRoute
   '/solutions/$industry': typeof SolutionsIndustryRoute
   '/upload/$token': typeof UploadTokenRoute
@@ -3398,6 +3417,7 @@ export interface FileRouteTypes {
     | '/calls'
     | '/campaign-leads'
     | '/campaigns'
+    | '/client-forms'
     | '/contacts'
     | '/dashboard'
     | '/data'
@@ -3426,6 +3446,7 @@ export interface FileRouteTypes {
     | '/api/voice-copilot'
     | '/auth/callback'
     | '/email/unsubscribe'
+    | '/form/$token'
     | '/invite/$token'
     | '/solutions/$industry'
     | '/upload/$token'
@@ -3746,6 +3767,7 @@ export interface FileRouteTypes {
     | '/calls'
     | '/campaign-leads'
     | '/campaigns'
+    | '/client-forms'
     | '/contacts'
     | '/dashboard'
     | '/data'
@@ -3768,6 +3790,7 @@ export interface FileRouteTypes {
     | '/api/voice-copilot'
     | '/auth/callback'
     | '/email/unsubscribe'
+    | '/form/$token'
     | '/invite/$token'
     | '/solutions/$industry'
     | '/upload/$token'
@@ -4087,6 +4110,7 @@ export interface FileRouteTypes {
     | '/_authenticated/calls'
     | '/_authenticated/campaign-leads'
     | '/_authenticated/campaigns'
+    | '/_authenticated/client-forms'
     | '/_authenticated/contacts'
     | '/_authenticated/dashboard'
     | '/_authenticated/data'
@@ -4115,6 +4139,7 @@ export interface FileRouteTypes {
     | '/api/voice-copilot'
     | '/auth/callback'
     | '/email/unsubscribe'
+    | '/form/$token'
     | '/invite/$token'
     | '/solutions/$industry'
     | '/upload/$token'
@@ -4430,6 +4455,7 @@ export interface RootRouteChildren {
   ApiVoiceCopilotRoute: typeof ApiVoiceCopilotRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   EmailUnsubscribeRoute: typeof EmailUnsubscribeRoute
+  FormTokenRoute: typeof FormTokenRoute
   InviteTokenRoute: typeof InviteTokenRoute
   SolutionsIndustryRoute: typeof SolutionsIndustryRoute
   UploadTokenRoute: typeof UploadTokenRoute
@@ -4703,6 +4729,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/form/$token': {
+      id: '/form/$token'
+      path: '/form/$token'
+      fullPath: '/form/$token'
+      preLoaderRoute: typeof FormTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/email/unsubscribe': {
       id: '/email/unsubscribe'
       path: '/email/unsubscribe'
@@ -4897,6 +4930,13 @@ declare module '@tanstack/react-router' {
       path: '/contacts'
       fullPath: '/contacts'
       preLoaderRoute: typeof AuthenticatedContactsRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/client-forms': {
+      id: '/_authenticated/client-forms'
+      path: '/client-forms'
+      fullPath: '/client-forms'
+      preLoaderRoute: typeof AuthenticatedClientFormsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/campaigns': {
@@ -7504,6 +7544,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedCallsRoute: typeof AuthenticatedCallsRoute
   AuthenticatedCampaignLeadsRoute: typeof AuthenticatedCampaignLeadsRoute
   AuthenticatedCampaignsRoute: typeof AuthenticatedCampaignsRoute
+  AuthenticatedClientFormsRoute: typeof AuthenticatedClientFormsRoute
   AuthenticatedContactsRoute: typeof AuthenticatedContactsRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedDataRoute: typeof AuthenticatedDataRoute
@@ -7552,6 +7593,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedCallsRoute: AuthenticatedCallsRoute,
   AuthenticatedCampaignLeadsRoute: AuthenticatedCampaignLeadsRoute,
   AuthenticatedCampaignsRoute: AuthenticatedCampaignsRoute,
+  AuthenticatedClientFormsRoute: AuthenticatedClientFormsRoute,
   AuthenticatedContactsRoute: AuthenticatedContactsRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedDataRoute: AuthenticatedDataRoute,
@@ -7889,6 +7931,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVoiceCopilotRoute: ApiVoiceCopilotRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   EmailUnsubscribeRoute: EmailUnsubscribeRoute,
+  FormTokenRoute: FormTokenRoute,
   InviteTokenRoute: InviteTokenRoute,
   SolutionsIndustryRoute: SolutionsIndustryRoute,
   UploadTokenRoute: UploadTokenRoute,

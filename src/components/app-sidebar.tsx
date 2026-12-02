@@ -28,6 +28,7 @@ import {
   Kanban,
   Zap,
   FileText,
+  FileSignature,
   Brain,
   TrendingUp,
   Server,
@@ -191,6 +192,7 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
   { title: "Data",      url: "/data",             icon: Database,      moduleId: "lead_generation" },
   { title: "Knowledge", url: "/knowledge-centre", icon: BookOpen },
   { title: "Webforms",  url: "/leads/webforms",   icon: FormInput },
+  { title: "Client Forms", url: "/client-forms",   icon: FileSignature },
   { title: "Workflows", url: "/workflow-engine",  icon: GitBranch },
   { title: "Numbers",  url: "/numbers",          icon: PhoneCall },
 
