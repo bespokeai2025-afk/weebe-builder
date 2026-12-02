@@ -15,6 +15,8 @@ function SignUpPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  /** Set when the account exists but its email must be confirmed before the first login. */
+  const [confirmSentTo, setConfirmSentTo] = useState<string | null>(null);
 
   const handleGoogleSignup = async () => {
     setLoading(true);
@@ -36,19 +38,32 @@ function SignUpPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      const { error: signUpError } = await supabase.auth.signUp({
-        email: email.trim().toLowerCase(),
+      const address = email.trim().toLowerCase();
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: address,
         password,
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
       });
       if (signUpError) throw signUpError;
 
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
-        password,
-      });
-      if (signInError) throw signInError;
+      // Supabase answers an address that is already registered with a user that has no
+      // identities (it does not say so outright, to avoid revealing who has an account).
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        toast.error("An account with this email already exists. Log in instead.");
+        setLoading(false);
+        return;
+      }
 
-      navigate({ to: "/dashboard" });
+      // With email confirmation off, sign-up already returns a session.
+      if (data.session) {
+        navigate({ to: "/dashboard" });
+        return;
+      }
+
+      // With it on, there is no session until the link in the email is opened — logging in now
+      // only fails with "Email not confirmed", which is what new users were shown.
+      setConfirmSentTo(address);
+      setLoading(false);
     } catch (err) {
       toast.error((err as Error).message);
       setLoading(false);
@@ -100,6 +115,15 @@ function SignUpPage() {
           </div>
         </div>
 
+        {confirmSentTo ? (
+          <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] p-4 text-sm" role="status">
+            <p className="font-medium">Check your email</p>
+            <p className="mt-1 text-muted-foreground">
+              We sent a link to <span className="font-medium text-foreground">{confirmSentTo}</span>. Open it to
+              confirm your account, then log in. It can take a minute — check your spam folder too.
+            </p>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="mt-3 space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="email">Email</Label>
@@ -128,6 +152,7 @@ function SignUpPage() {
             {loading ? "Creating…" : "Create account"}
           </Button>
         </form>
+        )}
 
         <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
           <Link to="/" className="hover:text-foreground">
