@@ -9,24 +9,43 @@
  *   node --env-file=.env scripts/probe-fish-s3-stream2.mjs --tts-model s3-pro --voice <reference_id>
  *   node --env-file=.env scripts/probe-fish-s3-stream2.mjs --asr-model transcribe-stream-1   (compare)
  *
+ * Replay part of a real call recording instead of synthesised speech (16-bit mono WAV; the call
+ * recordings are 8 kHz), e.g. the caller's answer between 58.8 s and 59.8 s:
+ *   node --env-file=.env scripts/probe-fish-s3-stream2.mjs --wav call.wav --from 58.8 --to 59.8
+ *   … --no-primary-speaker   (stream 2 without `results.primary_speaker`, to compare)
+ *
  * Needs FISH_API_KEY. Spends a few cents at most (one short sentence each way).
  */
+import { readFileSync } from "node:fs";
 import { WebSocket } from "ws";
 import { decode, encode } from "@msgpack/msgpack";
 
-const SAMPLE_RATE = 16_000;
+let SAMPLE_RATE = 16_000;
 const CHUNK_MS = 40;
 const DEFAULT_TEXT =
   "Hi, it's Arjun. My email is arjun dot shah at gmail dot com, and my number is 07700 900123.";
 
 function parseArgs(argv) {
-  const out = { ttsModel: "s3-pro-free", asrModel: "transcribe-stream-2", voice: "", text: DEFAULT_TEXT };
+  const out = {
+    ttsModel: "s3-pro-free",
+    asrModel: "transcribe-stream-2",
+    voice: "",
+    text: DEFAULT_TEXT,
+    wav: "",
+    from: 0,
+    to: Infinity,
+    primarySpeaker: true,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--tts-model") out.ttsModel = argv[++i];
     else if (a === "--asr-model") out.asrModel = argv[++i];
     else if (a === "--voice") out.voice = argv[++i];
     else if (a === "--text") out.text = argv[++i];
+    else if (a === "--wav") out.wav = argv[++i];
+    else if (a === "--from") out.from = Number(argv[++i]);
+    else if (a === "--to") out.to = Number(argv[++i]);
+    else if (a === "--no-primary-speaker") out.primarySpeaker = false;
   }
   return out;
 }
@@ -110,7 +129,12 @@ async function transcribeRealtime(pcm) {
       type: "config",
       audio: { format: "pcm_s16le", sample_rate: SAMPLE_RATE, channels: 1 },
       turn_detection: { mode: "manual" },
-      results: { drafts: true, ignore_timestamps: true, diarize: false, ...(v2 ? { primary_speaker: true } : {}) },
+      results: {
+        drafts: true,
+        ignore_timestamps: true,
+        diarize: false,
+        ...(v2 && args.primarySpeaker ? { primary_speaker: true } : {}),
+      },
       ...(v2 ? { language_hints: ["en"] } : {}),
       context: { terms: ["Arjun", "Shah"] },
     }),
@@ -163,14 +187,48 @@ async function transcribeBatch(pcm) {
   return { ms: Date.now() - started, text: JSON.parse(body).text };
 }
 
-console.log(`Text: "${args.text}"\n`);
+/** A slice of a 16-bit mono PCM WAV, as raw PCM, with its sample rate. */
+function readWavSlice(path, fromS, toS) {
+  const buf = readFileSync(path);
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") throw new Error("not a WAV file");
+  let off = 12;
+  let rate = 0;
+  let channels = 0;
+  let bits = 0;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString("ascii", off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    if (id === "fmt ") {
+      channels = buf.readUInt16LE(off + 10);
+      rate = buf.readUInt32LE(off + 12);
+      bits = buf.readUInt16LE(off + 22);
+    } else if (id === "data") {
+      if (channels !== 1 || bits !== 16) throw new Error(`need 16-bit mono, got ${bits}-bit ${channels}ch`);
+      const data = buf.subarray(off + 8, off + 8 + size);
+      const start = Math.max(0, Math.floor(fromS * rate)) * 2;
+      const end = Math.min(data.length, Number.isFinite(toS) ? Math.floor(toS * rate) * 2 : data.length);
+      return { pcm: data.subarray(start, end), rate };
+    }
+    off += 8 + size + (size % 2);
+  }
+  throw new Error("no audio data in WAV");
+}
 
-const tts = await synthesize();
-console.log(`1. TTS ${args.ttsModel}${args.voice ? ` voice=${args.voice}` : ""}`);
-console.log(`   first audio ${tts.firstAudioMs} ms, total ${tts.totalMs} ms, ${tts.seconds.toFixed(1)} s of audio`);
+let tts;
+if (args.wav) {
+  const slice = readWavSlice(args.wav, args.from, args.to);
+  SAMPLE_RATE = slice.rate;
+  tts = { pcm: slice.pcm, seconds: slice.pcm.byteLength / 2 / slice.rate };
+  console.log(`Audio: ${args.wav} ${args.from}s–${Number.isFinite(args.to) ? args.to + "s" : "end"} (${tts.seconds.toFixed(1)} s at ${slice.rate} Hz)\n`);
+} else {
+  console.log(`Text: "${args.text}"\n`);
+  tts = await synthesize();
+  console.log(`1. TTS ${args.ttsModel}${args.voice ? ` voice=${args.voice}` : ""}`);
+  console.log(`   first audio ${tts.firstAudioMs} ms, total ${tts.totalMs} ms, ${tts.seconds.toFixed(1)} s of audio`);
+}
 
 const rt = await transcribeRealtime(tts.pcm);
-console.log(`\n2. Realtime ASR ${args.asrModel}`);
+console.log(`\n2. Realtime ASR ${args.asrModel}${args.primarySpeaker ? "" : " (no primary_speaker)"}`);
 console.log(`   first draft ${rt.firstDraftMs ?? "none"} ms after audio began (${rt.drafts} drafts)`);
 console.log(`   finalize → committed ${rt.finalizeToCommitMs ?? "no commit"} ms`);
 console.log(`   text: "${rt.text}"`);

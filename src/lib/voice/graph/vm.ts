@@ -154,6 +154,9 @@ const TURN_RULES_BASE = [
   // own instruction asked for grouped read-back. The node's format now wins outright.
   "If the task gives a format for reading numbers back, follow it exactly.",
   'Otherwise read a phone number in natural groups, the way a person does — "oh-seven-seven-oh-oh, nine-oh-oh, one-two-three" — never one digit at a time with a pause after each.',
+  // A Fish transcript gives a mobile as one run ("9964919000"); read back, it came out
+  // "nine nine six four nine one nine thousand".
+  "Every digit of a phone number, reference or code is said as its own digit word, even in a group — zeros stay \"zero\" or \"oh\", never \"hundred\" or \"thousand\".",
   // Register. These are what separated "sounds scripted" from "sounds like a person" in side-by-side
   // runs against a real agent's persona and node tasks.
   "Sound like a real person on the phone, not a script: contractions, plain everyday words, a warm relaxed tone.",

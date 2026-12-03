@@ -103,6 +103,9 @@ export function routeReplyInstructions(input: {
     "",
     "Choosing `transition`: pick an option only if the caller's latest reply itself states what its condition describes, in any wording. A reply about a related topic, or one you would have to infer the option from, does not count. If it answers something else, is off topic, or meets no condition clearly, pick 0 — staying is safe; a wrong transition is not.",
     "Writing `reply`: the agent's next spoken line, carrying out ONLY the chosen step's task. For 0, if the caller asked something answer it briefly, then bring them back to what the current step still needs, in fresh words. Short, natural spoken sentences. Never say option numbers, step names, conditions, placeholders or curly braces.",
+    // A WBAH call: asked the ground rent, the caller said "500 pounds"; moving to the service-charge
+    // step, the reply said "the annual service charge is five hundred pounds" and never asked it.
+    "The caller's latest reply answers the CURRENT step's question. When you move to a next step, that step's question has not been asked yet: do not present the caller's answer as the answer to it, and do not skip asking it — carry out its task.",
   );
   return lines.join("\n");
 }

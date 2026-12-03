@@ -196,3 +196,16 @@ describe("combined route and reply", () => {
     expect(vm.nodeId).toBe("holiday");
   });
 });
+
+describe("combined routing instructions", () => {
+  it("keep the caller's answer on the step that asked for it", async () => {
+    const { routeReplyInstructions } = await import("@/lib/voice/graph/route-reply.shared");
+    const text = routeReplyInstructions({
+      currentStep: "Ground rent",
+      currentTask: "Do you know the annual ground rent?",
+      options: [{ condition: "any answer", stepName: "Service charge", task: "Do you know the annual service charge?" }],
+    });
+    expect(text).toMatch(/latest reply answers the CURRENT step's question/);
+    expect(text).toMatch(/do not skip asking it/);
+  });
+});
