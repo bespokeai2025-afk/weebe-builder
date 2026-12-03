@@ -18,6 +18,7 @@ import { createOpenAiVmLlm } from "../graph/llm";
 import { createTracedVmLlm } from "../graph/traced-llm";
 import { createVmHooks } from "../graph/tools";
 import { loadFlowFromAgent, mergeRuntimeVariables } from "../graph/load";
+import { calcomPresetNodes, withCalcomTools, type CalcomDefaults } from "../graph/calcom-tools.shared";
 import { alignFlowModelsToEngine } from "../graph/flow-models.shared";
 import { buildKnowledgeBaseSection, type KbDocLike } from "../../builder/knowledge-base-prompt.shared";
 import type { ConversationFlow, VariableValue } from "../graph/types";
@@ -118,6 +119,7 @@ export async function buildGraphRuntime(
   let analysisVariables: unknown = null;
 
   let variableNames: string[] = [];
+  let builderNodes: unknown[] = [];
 
   // The agent row is loaded whenever there is one, even when the caller supplied
   // its own flow: a builder test call wants to run the flow currently on screen
@@ -149,6 +151,7 @@ export async function buildGraphRuntime(
 
       if (!providedFlow) {
         const loaded = loadFlowFromAgent(data.flow_data, stored, variables);
+        builderNodes = loaded.builderNodes;
         warnings.push(...loaded.warnings);
         variables = loaded.variables;
         variableNames = loaded.variableNames;
@@ -195,6 +198,38 @@ export async function buildGraphRuntime(
     tools.push(...(rawCf.tools as Array<Record<string, unknown>>));
   }
   if (tools.length > 0 && (!Array.isArray(flow.tools) || flow.tools.length === 0)) {
+    flow = { ...flow, tools };
+  }
+
+  // Cal.com booking steps: give them their key and event type (node → agent → workspace).
+  if (calcomPresetNodes(flow.nodes).length > 0) {
+    let workspaceCal: CalcomDefaults | null = null;
+    if (agent?.workspaceId && options.supabase) {
+      const { data: ws } = await options.supabase
+        .from("workspace_settings")
+        .select("calcom_api_key, default_event_type_id, timezone")
+        .eq("workspace_id", agent.workspaceId)
+        .maybeSingle();
+      if (ws) {
+        workspaceCal = {
+          apiKey: (ws.calcom_api_key as string | null) ?? null,
+          eventTypeId: (ws.default_event_type_id as number | null) ?? null,
+          timezone: (ws.timezone as string | null) ?? null,
+        };
+      }
+    }
+    const withCal = withCalcomTools({
+      tools,
+      flowNodes: flow.nodes,
+      builderNodes,
+      booking: settings.booking,
+      workspace: workspaceCal,
+    });
+    const ready = withCal.filter((t) => typeof t.cal_api_key === "string" && t.cal_api_key).length;
+    if (ready < calcomPresetNodes(flow.nodes).length) {
+      warnings.push("a Cal.com booking step has no Cal.com key or event type — connect Cal.com in Settings → Calendar");
+    }
+    tools.splice(0, tools.length, ...withCal);
     flow = { ...flow, tools };
   }
 

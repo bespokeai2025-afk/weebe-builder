@@ -22,6 +22,8 @@ export interface LoadedFlow {
   variableNames: string[];
   /** Non-fatal problems, surfaced rather than swallowed. */
   warnings: string[];
+  /** The builder nodes the flow was compiled from (their `data` keeps per-node tool settings). */
+  builderNodes: unknown[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -100,6 +102,7 @@ export function loadFlowFromAgent(
       .map((item) => (isRecord(item) ? String(item.name ?? "").trim() : ""))
       .filter(Boolean),
     warnings,
+    builderNodes: nodes,
   };
 }
 

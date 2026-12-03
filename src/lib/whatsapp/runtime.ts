@@ -365,16 +365,15 @@ async function fetchCalSlotSummary(
     const end = new Date(now);
     end.setDate(end.getDate() + lookaheadDays);
 
-    const res = await fetch(
-      `https://api.cal.com/v2/slots/available?eventTypeId=${eventTypeId}&startTime=${now.toISOString().split("T")[0]}&endTime=${end.toISOString().split("T")[0]}`,
-      { headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" } },
-    );
-
-    if (!res.ok) return null;
-
-    const calData = (await res.json()) as any;
-    const slotsByDay: Record<string, Array<{ time: string }>> =
-      calData?.data?.slots ?? calData?.slots ?? {};
+    // Through the shared client: the current /v2/slots endpoint and version.
+    const { getAvailableSlots } = await import("@/lib/calendar/calcom.server");
+    const found = await getAvailableSlots(apiKey, {
+      eventTypeId,
+      startTime: now.toISOString().split("T")[0]!,
+      endTime: end.toISOString().split("T")[0]!,
+    });
+    const slotsByDay: Record<string, Array<{ time: string }>> = {};
+    for (const slot of found) (slotsByDay[slot.time.slice(0, 10)] ??= []).push(slot);
 
     const lines: string[] = [];
     for (const [day, daySlots] of Object.entries(slotsByDay)) {

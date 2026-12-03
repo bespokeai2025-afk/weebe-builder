@@ -290,8 +290,9 @@ async function tryNativeCalcom(
       const end = String(record.end_date ?? record.end ?? "").trim() || isoDateOffset(7);
       const slots = await getAvailableSlots(apiKey, {
         eventTypeId,
-        startTime: start.includes("T") ? start : `${start}T00:00:00`,
-        endTime: end.includes("T") ? end : `${end}T23:59:59`,
+        // A bare date is the whole day to Cal.com; a zone-less "T00:00:00" would be read as UTC.
+        startTime: start,
+        endTime: end,
         timeZone: timezone,
       });
       const times = slots.slice(0, 8).map((s) => s.time);

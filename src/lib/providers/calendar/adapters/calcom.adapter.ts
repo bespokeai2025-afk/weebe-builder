@@ -1,11 +1,18 @@
 import type { CalendarProvider, CalendarSlot, CalendarBooking, CalendarBookingResult } from "../interface";
-
-const CALCOM_BASE = "https://api.cal.com/v1";
+import {
+  cancelBooking,
+  createBooking,
+  getAvailableSlots,
+  getCalcomUserTimezone,
+  listEventTypes,
+} from "@/lib/calendar/calcom.server";
 
 /**
- * Delegates directly to the Cal.com REST API v1.
- * Mirrors the same calls used in booking-tools.server.ts so the provider
- * framework can route calendar operations without duplicating auth middleware.
+ * Cal.com behind the provider framework, through the shared v2 client (`calcom.server.ts`).
+ *
+ * This used to call Cal.com's v1 API (`api.cal.com/v1`, `?apiKey=`), which Cal.com has retired —
+ * so the provider health check reported a working key as down, and availability, booking and
+ * cancelling here failed.
  */
 export class CalComAdapter implements CalendarProvider {
   readonly name = "calcom";
@@ -19,85 +26,42 @@ export class CalComAdapter implements CalendarProvider {
     dateFrom: string,
     dateTo: string,
   ): Promise<CalendarSlot[]> {
-    const params = new URLSearchParams({
-      apiKey: this.apiKey,
-      eventTypeId: String(eventTypeId),
-      dateFrom,
-      dateTo,
+    const slots = await getAvailableSlots(this.apiKey, {
+      eventTypeId: Number(eventTypeId),
+      startTime: dateFrom,
+      endTime: dateTo,
     });
-
-    const resp = await fetch(`${CALCOM_BASE}/availability?${params.toString()}`);
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      throw new Error(`Cal.com availability error ${resp.status}: ${text}`);
-    }
-
-    const data = await resp.json();
-    const slots: CalendarSlot[] = [];
-
-    if (data.slots) {
-      for (const daySlots of Object.values(data.slots) as any[][]) {
-        for (const s of daySlots) {
-          slots.push({ start: s.time, end: s.time, available: true });
-        }
-      }
-    }
-
-    return slots;
+    return slots.map((s) => ({ start: s.time, end: s.time, available: true }));
   }
 
   async createBooking(booking: CalendarBooking): Promise<CalendarBookingResult> {
-    const resp = await fetch(`${CALCOM_BASE}/bookings?apiKey=${this.apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        eventTypeId: booking.eventTypeId,
-        start: booking.start,
-        timeZone: booking.timezone ?? "UTC",
-        responses: {
-          name:  booking.name,
-          email: booking.email,
-          phone: booking.phone ?? "",
-        },
-        metadata: {},
-        notes:  booking.notes,
-      }),
+    const timeZone = booking.timezone || (await getCalcomUserTimezone(this.apiKey)) || "UTC";
+    const created = await createBooking(this.apiKey, {
+      eventTypeId: Number(booking.eventTypeId),
+      start: booking.start,
+      name: booking.name,
+      email: booking.email,
+      phone: booking.phone || undefined,
+      timeZone,
+      notes: booking.notes || undefined,
     });
-
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      throw new Error(`Cal.com booking error ${resp.status}: ${text}`);
-    }
-
-    const data = await resp.json();
     return {
-      bookingId: data.id,
-      uid:       data.uid,
-      status:    data.status ?? "ACCEPTED",
-      meetUrl:   data.videoCallData?.url,
+      bookingId: created.id,
+      uid: created.uid,
+      status: "ACCEPTED",
+      meetUrl: created.meetingUrl,
     };
   }
 
+  /** Cal.com v2 cancels by booking uid. */
   async cancelBooking(bookingId: string | number, reason?: string): Promise<void> {
-    const resp = await fetch(
-      `${CALCOM_BASE}/bookings/${bookingId}/cancel?apiKey=${this.apiKey}`,
-      {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: reason ? JSON.stringify({ reason }) : undefined,
-      },
-    );
-
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      throw new Error(`Cal.com cancellation error ${resp.status}: ${text}`);
-    }
+    await cancelBooking(this.apiKey, String(bookingId), reason);
   }
 
   async healthCheck(): Promise<boolean> {
     try {
-      const resp = await fetch(`${CALCOM_BASE}/event-types?apiKey=${this.apiKey}&take=1`);
-      return resp.ok;
+      await listEventTypes(this.apiKey);
+      return true;
     } catch {
       return false;
     }
