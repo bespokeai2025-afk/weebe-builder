@@ -28,6 +28,7 @@ import {
   alignPcm16,
   splitSpeakableChunks,
   type PcmChunk,
+  type TtsLatencyMode,
   type TtsProvider,
   type TtsVoiceRequest,
 } from "./types";
@@ -54,33 +55,35 @@ export const FISH_STREAM_FIRST_FLUSH_CHARS = 12;
 const ANCHOR_MAX_SECONDS = 3;
 const ANCHOR_MIN_SECONDS = 1.2;
 
-/** Models the `model` connection header accepts (docs.fish.audio OpenAPI enum). */
-// "drama-3-preview" was renamed "drama-3" at release (13 Oct 2026); the old id is mapped below.
-// "s1" is deprecated and from 31 Dec 2026 is served (and billed) as s2.1-pro.
-const KNOWN_MODELS = new Set(["s1", "s2-pro", "s2.1-pro", "s2.1-pro-free", "drama-3"]);
-const RENAMED_MODELS: Record<string, string> = { "drama-3-preview": "drama-3" };
+/** Models the `model` connection header accepts (docs.fish.audio OpenAPI enum, 2 Dec 2026). */
+// "drama-3-preview" was renamed "drama-3" at release (13 Oct 2026). "s2.1-pro-free" is served by
+// Fish as "s3-pro-free" since S3 Pro shipped (2 Dec 2026), so it is asked for by its new name.
+// "s1" is deprecated and from 31 Dec 2026 is served (and billed) as s3-pro.
+const KNOWN_MODELS = new Set(["s1", "s2-pro", "s2.1-pro", "s3-pro", "s3-pro-free", "drama-3"]);
+const RENAMED_MODELS: Record<string, string> = {
+  "drama-3-preview": "drama-3",
+  "s2.1-pro-free": "s3-pro-free",
+};
 
 /**
- * WEBEE Native default — Fish S2.1 Pro free tier (same model, fair-use API, no latency
- * guarantee). Fish lists it at no cost through 30 November 2026; after that set
- * FISH_TTS_MODEL=s2.1-pro.
+ * WEBEE Native default — Fish S3 Pro free tier: the same model as `s3-pro` at no cost, under
+ * fair-use limits, with no latency or uptime guarantee and without `latency: "low"`. For
+ * production calls set FISH_TTS_MODEL=s3-pro ($15 per million UTF-8 bytes, ~40 ms server-side
+ * first audio with `latency: "low"`, ~60 ms balanced — docs.fish.audio, S3 Pro model card).
  */
-export const FISH_TTS_DEFAULT_MODEL = "s2.1-pro-free";
-const FREE_TIER_ENDS = Date.UTC(2026, 11, 1);
-let freeTierWarned = false;
+export const FISH_TTS_DEFAULT_MODEL = "s3-pro-free";
 
-/** Resolve TTS model: per-request → FISH_TTS_MODEL env → s2.1-pro-free. */
+/** Resolve TTS model: per-request → FISH_TTS_MODEL env → s3-pro-free. */
 export function resolveFishTtsModel(override?: string | null): string {
   const raw = String(override ?? process.env.FISH_TTS_MODEL ?? FISH_TTS_DEFAULT_MODEL).trim();
   const pick = RENAMED_MODELS[raw] ?? raw;
-  const model = KNOWN_MODELS.has(pick) ? pick : FISH_TTS_DEFAULT_MODEL;
-  if (model === "s2.1-pro-free" && Date.now() >= FREE_TIER_ENDS && !freeTierWarned) {
-    freeTierWarned = true;
-    console.warn(
-      "[fish-tts] s2.1-pro-free was free only through 2026-11-30 — set FISH_TTS_MODEL=s2.1-pro",
-    );
-  }
-  return model;
+  return KNOWN_MODELS.has(pick) ? pick : FISH_TTS_DEFAULT_MODEL;
+}
+
+/** Fish's free tiers ("…-free") do not offer `latency: "low"`; the default mode is asked for instead. */
+export function fishLatencyForModel(model: string, wanted: TtsLatencyMode | undefined): TtsLatencyMode {
+  const mode = wanted ?? "balanced";
+  return mode === "low" && /-free$/.test(model) ? "balanced" : mode;
 }
 
 /**
@@ -145,6 +148,8 @@ interface FishServerEvent {
  */
 interface FishSocket {
   ws: WebSocket;
+  /** The `model` header this socket was opened with. */
+  model: string;
   session: { queue: ChunkQueue; finished: boolean; usedAnchor: boolean } | null;
   /** Set when a session failed with the voice anchor attached, so the owner can drop it. */
   onAnchorError?: () => void;
@@ -177,6 +182,7 @@ export function pcm16ToWav(pcm: Buffer, sampleRate: number): Buffer {
 export function buildStartRequest(
   req: TtsVoiceRequest,
   anchor?: FishVoiceAnchor | null,
+  model?: string,
 ): Record<string, unknown> {
   const voiceId = String(req.voiceId ?? "").trim();
   if (!voiceId) {
@@ -187,7 +193,8 @@ export function buildStartRequest(
     format: "pcm",
     sample_rate: req.sampleRate,
     // Measured on s2.1-pro-free: low ≈ balanced (~470–510ms to first audio), normal ~2.5s.
-    latency: req.latency ?? "balanced",
+    // Fish's free tiers have no "low" mode (S3 Pro docs); it is downgraded there.
+    latency: model ? fishLatencyForModel(model, req.latency) : (req.latency ?? "balanced"),
     reference_id: voiceId,
     condition_on_previous_chunks: true,
     normalize: true,
@@ -329,6 +336,7 @@ async function openFishSocketOnce(apiKey: string, model: string): Promise<FishSo
   ws.on("error", () => {});
   const sock: FishSocket = {
     ws,
+    model,
     session: null,
     close() {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
@@ -369,7 +377,7 @@ function startSession(
   anchor: FishVoiceAnchor | null,
 ): ChunkQueue {
   if (!isIdle(sock)) throw new Error("Fish Audio TTS socket is not idle");
-  const request = buildStartRequest(req, anchor);
+  const request = buildStartRequest(req, anchor, sock.model);
   const queue = new ChunkQueue();
   sock.session = { queue, finished: false, usedAnchor: Boolean(request.references) };
   sock.ws.send(encode({ event: "start", request }));

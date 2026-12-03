@@ -40,12 +40,40 @@ const CONNECT_TIMEOUT_MS = 8_000;
 const FINALIZE_TIMEOUT_MS = 2_000;
 const TRANSCRIBE_MODEL = "fish-audio/transcribe-1";
 /**
- * Batch model, sent in the `model` header. `transcribe-1` retires on 31 Dec 2026 (Fish then serves
- * `transcribe-1-pro` at the same price), so we ask for `transcribe-1-pro` now and turn off its
- * speaker markers and sound cues with `diarize=false` / `tag_audio_events=false`
- * (docs.fish.audio/developer-guide/models-pricing/migrate-from-transcribe-1).
+ * Batch model, sent in the `model` header (exact, lowercase). `transcribe-2-pro` (2 Dec 2026) is
+ * Fish's recommended model and what it serves `transcribe-1` as after that retires on
+ * 31 Dec 2026; $0.06 per audio hour through 2026, $0.16 from 2027, against $0.36 for
+ * `transcribe-1-pro`. Speaker markers and sound cues are turned off with `diarize=false` /
+ * `tag_audio_events=false` (docs.fish.audio/developer-guide/models-pricing/migrate-from-transcribe-1).
+ * Override with FISH_BATCH_ASR_MODEL.
  */
-const BATCH_MODEL = "transcribe-1-pro";
+export const FISH_BATCH_ASR_DEFAULT_MODEL = "transcribe-2-pro";
+
+export function resolveFishBatchAsrModel(): string {
+  const raw = String(process.env.FISH_BATCH_ASR_MODEL ?? "").trim();
+  return /^transcribe-[\w.-]+$/.test(raw) ? raw : FISH_BATCH_ASR_DEFAULT_MODEL;
+}
+
+/** `keyterms` limits on /v1/asr: 128 terms, each at most 50 characters and 8 words. */
+const MAX_BATCH_KEYTERMS = 128;
+const MAX_BATCH_KEYTERM_CHARS = 50;
+const MAX_BATCH_KEYTERM_WORDS = 8;
+
+/** Keywords Fish's batch endpoint will accept as `keyterms`, deduplicated, in order. */
+export function fishBatchKeyterms(keywords: string[] | undefined): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const k of keywords ?? []) {
+    const t = String(k ?? "").replace(/\s+/g, " ").trim();
+    if (!t || t.length > MAX_BATCH_KEYTERM_CHARS || t.split(" ").length > MAX_BATCH_KEYTERM_WORDS) continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+    if (out.length >= MAX_BATCH_KEYTERMS) break;
+  }
+  return out;
+}
 /** One quick retry on 429 / 5xx: Fish sends no Retry-After, and a live turn cannot wait long. */
 const BATCH_RETRY_DELAY_MS = 250;
 
@@ -83,8 +111,11 @@ export async function fishTranscribe(
   wav: Buffer,
   apiKey: string,
   language?: string,
-  _keywords?: string[],
+  keywords?: string[],
 ): Promise<string> {
+  const model = resolveFishBatchAsrModel();
+  // Supported from transcribe-2-pro; the older batch models are not documented to take it.
+  const keyterms = /^transcribe-1/.test(model) ? [] : fishBatchKeyterms(keywords);
   const send = async (): Promise<Response> => {
     const form = new FormData();
     const bytes = new Uint8Array(wav.byteLength);
@@ -95,9 +126,11 @@ export async function fishTranscribe(
     form.append("ignore_timestamps", "true");
     form.append("diarize", "false");
     form.append("tag_audio_events", "false");
+    // Multipart: the field is repeated once per term.
+    for (const term of keyterms) form.append("keyterms", term);
     return fetch(FISH_ASR_URL, {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, model: BATCH_MODEL },
+      headers: { Authorization: `Bearer ${apiKey}`, model },
       body: form,
     });
   };

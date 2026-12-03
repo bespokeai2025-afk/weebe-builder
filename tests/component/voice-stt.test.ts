@@ -301,7 +301,7 @@ describe("Fish batch ASR (/v1/asr)", () => {
     globalThis.fetch = realFetch;
   });
 
-  it("asks for transcribe-1-pro without markers or cues, sends no ignored prompt field, and strips any that arrive", async () => {
+  it("asks for transcribe-2-pro without markers or cues, with key terms, sends no ignored prompt field, and strips any that arrive", async () => {
     const { fishTranscribe } = await import("@/lib/voice/stt/fish");
     const seen: Array<{ headers: Record<string, string>; body: FormData }> = [];
     globalThis.fetch = (async (_url: string, init: RequestInit) => {
@@ -313,7 +313,8 @@ describe("Fish batch ASR (/v1/asr)", () => {
 
     const text = await fishTranscribe(buildWav([Buffer.alloc(320)], 16000), "key", "en-GB", ["Virani"]);
     expect(text).toBe("Six bedrooms, yes.");
-    expect(seen[0]!.headers.model).toBe("transcribe-1-pro");
+    expect(seen[0]!.headers.model).toBe("transcribe-2-pro");
+    expect(seen[0]!.body.getAll("keyterms")).toEqual(["Virani"]);
     expect(seen[0]!.body.get("diarize")).toBe("false");
     expect(seen[0]!.body.get("tag_audio_events")).toBe("false");
     expect(seen[0]!.body.get("language")).toBe("en");
@@ -332,5 +333,17 @@ describe("Fish batch ASR (/v1/asr)", () => {
 
     expect(await fishTranscribe(buildWav([Buffer.alloc(320)], 16000), "key")).toBe("Yes.");
     expect(calls).toBe(2);
+  });
+});
+
+describe("Fish batch key terms", () => {
+  it("keep only what /v1/asr accepts: 50 characters, 8 words, 128 terms, no repeats", async () => {
+    const { fishBatchKeyterms } = await import("@/lib/voice/stt/fish");
+    expect(fishBatchKeyterms(["Virani", " virani ", "x".repeat(51), "one two three four five six seven eight nine", "Elm  Road"])).toEqual([
+      "Virani",
+      "Elm Road",
+    ]);
+    expect(fishBatchKeyterms(Array.from({ length: 200 }, (_, i) => `term${i}`))).toHaveLength(128);
+    expect(fishBatchKeyterms(undefined)).toEqual([]);
   });
 });

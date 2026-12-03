@@ -88,14 +88,30 @@ describe("Fish realtime STT session", () => {
 
   it("opens with manual turn detection, drafts on, the call's sample rate and keyword hints", async () => {
     session = await open({ keywords: ["Elm Road", "Gilmartin", "x".repeat(40), "elm road"] });
-    expect(fish.headers.model).toBe("transcribe-stream-1");
+    expect(fish.headers.model).toBe("transcribe-stream-2");
     const config = fish.received.find((m) => m.type === "config")!;
     expect(config).toMatchObject({
       audio: { format: "pcm_s16le", sample_rate: 16000, channels: 1 },
       turn_detection: { mode: "manual" },
-      results: { drafts: true, diarize: false },
+      results: { drafts: true, diarize: false, primary_speaker: true },
+      language_hints: ["en"],
       context: { terms: ["Elm Road", "Gilmartin"] },
     });
+  });
+
+  it("can stay on transcribe-stream-1, without the fields it refuses", async () => {
+    const prev = process.env.FISH_LIVE_ASR_MODEL;
+    process.env.FISH_LIVE_ASR_MODEL = "transcribe-stream-1";
+    try {
+      session = await open();
+      expect(fish.headers.model).toBe("transcribe-stream-1");
+      const config = fish.received.find((m) => m.type === "config")!;
+      expect(config.results).not.toHaveProperty("primary_speaker");
+      expect(config).not.toHaveProperty("language_hints");
+    } finally {
+      if (prev === undefined) delete process.env.FISH_LIVE_ASR_MODEL;
+      else process.env.FISH_LIVE_ASR_MODEL = prev;
+    }
   });
 
   it("refuses a sample rate Fish does not accept, so the provider falls back", async () => {

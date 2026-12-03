@@ -10,7 +10,9 @@
  *            Startup $49 for 1.25M ($39.2 per 1M); overage is $38 / $45 / $65 per 1M.
  *   Deepgram deepgram.com/pricing — Pay As You Go streaming, per minute. Nova-3 and Flux are on
  *            promotional rates; the regular ones are noted beside them.
- *   Fish     $15 per 1M UTF-8 bytes of input text.
+ *   Fish     $15 per 1M UTF-8 bytes of input text (s3-pro; s3-pro-free is $0). Realtime speech-to-
+ *            text (transcribe-stream-2) per session hour: $0.12 through 31 Dec 2026, $0.26 from
+ *            1 Jan 2027 08:00 UTC — the default switches on that date by itself.
  *
  * Every rate can be overridden without a deploy: WEBEE_NATIVE_PRICES takes JSON in the shape of
  * `PriceTable` (only the fields you set change), e.g.
@@ -74,26 +76,35 @@ export const DEFAULT_PRICES: PriceTable = {
   },
   deepgramKeytermUsdPerMin: 0.0013,
   fishTtsUsdPer1MBytes: 15,
-  fishSttUsdPerMin: 0.006,
+  fishSttUsdPerMin: 0.12 / 60,
 };
+
+/** Fish's published change to transcribe-stream-2's price (docs.fish.audio pricing page). */
+const FISH_STT_PRICE_CHANGE_AT = Date.UTC(2027, 0, 1, 8);
+const FISH_STT_USD_PER_MIN_FROM_2027 = 0.26 / 60;
+
+function fishSttUsdPerMinAt(now: number): number {
+  return now >= FISH_STT_PRICE_CHANGE_AT ? FISH_STT_USD_PER_MIN_FROM_2027 : DEFAULT_PRICES.fishSttUsdPerMin;
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-let cached: { raw: string | undefined; table: PriceTable } | null = null;
+let cached: { raw: string | undefined; fishSttRate: number; table: PriceTable } | null = null;
 
 /** The price table, with WEBEE_NATIVE_PRICES applied over the defaults. */
-export function priceTable(): PriceTable {
+export function priceTable(now = Date.now()): PriceTable {
   const raw = typeof process !== "undefined" ? process.env?.WEBEE_NATIVE_PRICES : undefined;
-  if (cached && cached.raw === raw) return cached.table;
-  let table = DEFAULT_PRICES;
+  const fishSttRate = fishSttUsdPerMinAt(now);
+  if (cached && cached.raw === raw && cached.fishSttRate === fishSttRate) return cached.table;
+  let table: PriceTable = { ...DEFAULT_PRICES, fishSttUsdPerMin: fishSttRate };
   if (raw && raw.trim()) {
     try {
       const o = JSON.parse(raw) as unknown;
       if (isRecord(o)) {
         table = {
-          ...DEFAULT_PRICES,
+          ...table,
           ...(o as Partial<PriceTable>),
           llm: { ...DEFAULT_PRICES.llm, ...(isRecord(o.llm) ? (o.llm as PriceTable["llm"]) : {}) },
           llmFast: { ...DEFAULT_PRICES.llmFast, ...(isRecord(o.llmFast) ? (o.llmFast as PriceTable["llmFast"]) : {}) },
@@ -107,7 +118,7 @@ export function priceTable(): PriceTable {
       console.warn("[voice-pricing] WEBEE_NATIVE_PRICES is not valid JSON — using the default rates");
     }
   }
-  cached = { raw, table };
+  cached = { raw, fishSttRate, table };
   return table;
 }
 

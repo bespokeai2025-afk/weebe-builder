@@ -1,7 +1,8 @@
 /**
  * Fish Audio realtime speech-to-text — the native streaming endpoint.
  *
- * `wss://api.fish.audio/v1/asr/realtime`, model `transcribe-stream-1` (released 14 Oct 2026). Unlike
+ * `wss://api.fish.audio/v1/asr/realtime`, model `transcribe-stream-2` (released 2 Dec 2026; same socket,
+ * messages and limits as `transcribe-stream-1`, which stays available via FISH_LIVE_ASR_MODEL). Unlike
  * the OpenAI-compatible socket in fish.ts, it transcribes continuously: drafts of the turn so far
  * arrive while the caller is still speaking, keyword hints (`context.terms`) are used, and the
  * agent's own lines can be given as context. Protocol: one MessagePack map per binary frame.
@@ -26,7 +27,48 @@ import { cleanFishTranscript, fishBatchFallback, preferEnglishLatinTranscript } 
 import type { SttOpenOptions, SttSession } from "./types";
 
 const FISH_LIVE_ASR_URL = "wss://api.fish.audio/v1/asr/realtime";
-export const FISH_LIVE_ASR_MODEL = "transcribe-stream-1";
+/**
+ * Realtime model, sent as the `model` header (exact value; Fish falls back to transcribe-stream-1
+ * for anything else). Stream 2 per Fish's docs: first text 401 ms median vs 730 ms, spelled emails
+ * transcribed exactly 89% vs 5.5%, 8 kHz phone-call error rate 7.2% vs 12.4%.
+ * $0.12 per session hour through 31 Dec 2026, then $0.26. Override with FISH_LIVE_ASR_MODEL.
+ */
+export const FISH_LIVE_ASR_DEFAULT_MODEL = "transcribe-stream-2";
+
+export function resolveFishLiveAsrModel(): string {
+  const raw = String(process.env.FISH_LIVE_ASR_MODEL ?? "").trim();
+  return /^transcribe-stream-\d+$/.test(raw) ? raw : FISH_LIVE_ASR_DEFAULT_MODEL;
+}
+
+/** Stream 2 added config fields stream 1 rejects (`invalid_config`), so they go only to 2 and later. */
+export function fishLiveModelVersion(model: string): number {
+  const m = /^transcribe-stream-(\d+)$/.exec(model);
+  return m ? Number(m[1]) : 1;
+}
+
+/**
+ * The session's `config` message. On stream 2 and later:
+ *  - `results.primary_speaker` transcribes the person talking to the agent and leaves out voices in
+ *    the background — a television, someone else in the room;
+ *  - `language_hints` (ISO 639-1) from the call's language, when it has one.
+ */
+export function buildFishLiveConfig(params: {
+  model: string;
+  sampleRate: number;
+  language?: string;
+  terms: string[];
+}): Record<string, unknown> {
+  const v2 = fishLiveModelVersion(params.model) >= 2;
+  const lang = /^[a-z]{2}/i.exec(String(params.language ?? "").trim())?.[0]?.toLowerCase();
+  return {
+    type: "config",
+    audio: { format: "pcm_s16le", sample_rate: params.sampleRate, channels: 1 },
+    turn_detection: { mode: "manual" },
+    results: { drafts: true, ignore_timestamps: true, diarize: false, ...(v2 ? { primary_speaker: true } : {}) },
+    ...(v2 && lang ? { language_hints: [lang] } : {}),
+    ...(params.terms.length ? { context: { terms: params.terms } } : {}),
+  };
+}
 const CONNECT_TIMEOUT_MS = 8_000;
 /** How long a final may take after `finalize` before the batch endpoint is used instead. */
 const FINALIZE_TIMEOUT_MS = 2_000;
@@ -103,6 +145,9 @@ export class FishLiveSttSession implements SttSession {
   private finalWaiter: Waiter | null = null;
   private turnOpenWaiters: Array<() => void> = [];
 
+  /** Realtime model this session asks Fish for; read once so a reconnect keeps the same one. */
+  private readonly model = resolveFishLiveAsrModel();
+
   private constructor(
     private readonly apiKey: string,
     private readonly options: SttOpenOptions,
@@ -126,7 +171,7 @@ export class FishLiveSttSession implements SttSession {
 
   private open(): Promise<void> {
     const ws = new WebSocket(this.url, {
-      headers: { Authorization: `Bearer ${this.apiKey}`, model: FISH_LIVE_ASR_MODEL },
+      headers: { Authorization: `Bearer ${this.apiKey}`, model: this.model },
     });
     // Late errors after a failed connect must not crash the process.
     ws.on("error", () => {});
@@ -143,15 +188,15 @@ export class FishLiveSttSession implements SttSession {
       );
 
       ws.once("open", () => {
-        const terms = fishLiveTerms(this.options.keywords);
         ws.send(
-          encode({
-            type: "config",
-            audio: { format: "pcm_s16le", sample_rate: this.options.sampleRate, channels: 1 },
-            turn_detection: { mode: "manual" },
-            results: { drafts: true, ignore_timestamps: true, diarize: false },
-            ...(terms.length ? { context: { terms } } : {}),
-          }),
+          encode(
+            buildFishLiveConfig({
+              model: this.model,
+              sampleRate: this.options.sampleRate,
+              language: this.options.language,
+              terms: fishLiveTerms(this.options.keywords),
+            }),
+          ),
         );
         this.lastSentAt = Date.now();
       });

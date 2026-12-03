@@ -119,12 +119,26 @@ describe("batchIntoSentences", () => {
 });
 
 describe("Fish TTS model", () => {
-  it("defaults to s2.1-pro-free", async () => {
+  it("defaults to s3-pro-free, and asks for s2.1-pro-free by the name Fish now serves it as", async () => {
     const { FISH_TTS_DEFAULT_MODEL, resolveFishTtsModel } = await import(
       "@/lib/voice/tts/fish.provider"
     );
-    expect(FISH_TTS_DEFAULT_MODEL).toBe("s2.1-pro-free");
-    expect(resolveFishTtsModel()).toBe("s2.1-pro-free");
+    expect(FISH_TTS_DEFAULT_MODEL).toBe("s3-pro-free");
+    expect(resolveFishTtsModel()).toBe("s3-pro-free");
+    expect(resolveFishTtsModel("s2.1-pro-free")).toBe("s3-pro-free");
+    expect(resolveFishTtsModel("s3-pro")).toBe("s3-pro");
+    expect(resolveFishTtsModel("s2.1-pro")).toBe("s2.1-pro");
+  });
+
+  it("never asks a free tier for the low-latency mode it does not offer", async () => {
+    const { buildStartRequest, fishLatencyForModel } = await import("@/lib/voice/tts/fish.provider");
+    expect(fishLatencyForModel("s3-pro-free", "low")).toBe("balanced");
+    expect(fishLatencyForModel("s3-pro", "low")).toBe("low");
+    expect(fishLatencyForModel("s3-pro-free", "normal")).toBe("normal");
+    expect(fishLatencyForModel("s3-pro", undefined)).toBe("balanced");
+    const req = { voiceId: "v", sampleRate: 16000, latency: "low" as const };
+    expect(buildStartRequest(req, null, "s3-pro-free").latency).toBe("balanced");
+    expect(buildStartRequest(req, null, "s3-pro").latency).toBe("low");
   });
 
   it("honours FISH_TTS_MODEL override", async () => {

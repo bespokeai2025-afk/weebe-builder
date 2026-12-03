@@ -107,3 +107,20 @@ describe("OpenAI usage reporting", () => {
     expect(bodies[0]).not.toHaveProperty("stream_options");
   });
 });
+
+describe("Fish realtime speech-to-text price", () => {
+  it("follows Fish's published schedule for transcribe-stream-2", async () => {
+    const { priceTable } = await import("@/lib/voice/providers/pricing.config.shared");
+    const prev = process.env.WEBEE_NATIVE_PRICES;
+    delete process.env.WEBEE_NATIVE_PRICES;
+    try {
+      expect(priceTable(Date.UTC(2026, 11, 3)).fishSttUsdPerMin * 60).toBeCloseTo(0.12, 6);
+      expect(priceTable(Date.UTC(2027, 0, 1, 8)).fishSttUsdPerMin * 60).toBeCloseTo(0.26, 6);
+      process.env.WEBEE_NATIVE_PRICES = JSON.stringify({ fishSttUsdPerMin: 0.01 });
+      expect(priceTable(Date.UTC(2027, 5, 1)).fishSttUsdPerMin).toBe(0.01);
+    } finally {
+      if (prev === undefined) delete process.env.WEBEE_NATIVE_PRICES;
+      else process.env.WEBEE_NATIVE_PRICES = prev;
+    }
+  });
+});
