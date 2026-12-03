@@ -9,9 +9,9 @@
  */
 import { escapeHtml, renderBasicEmail } from "@/lib/email/resend.server";
 import { sendWorkspaceEmail } from "@/lib/email/email-dispatch.server";
-import { splitEmailContent } from "@/lib/hexmail/vars-helpers";
+import { splitContent, splitEmailContent } from "@/lib/hexmail/vars-helpers";
 
-export type LeadEmailTrigger = "manual_compose" | "manual_template" | "auto_new_lead";
+export type LeadEmailTrigger = "manual_compose" | "manual_template" | "auto_new_lead" | "campaign";
 
 interface ResolvedSender {
   apiKey: string;
@@ -133,12 +133,20 @@ export async function sendEmailToLeadCore(
     trigger: LeadEmailTrigger;
     templateId?: string | null;
     createdBy?: string | null;
+    /** Marketing sends (campaigns) carry an unsubscribe link at the foot of the email. */
+    unsubscribeUrl?: string | null;
   },
 ): Promise<SendResult> {
+  const unsubscribe = params.unsubscribeUrl
+    ? `<p style="margin-top:28px;font-size:12px;color:#7c7c8a;">Don't want these emails? <a href="${escapeHtml(params.unsubscribeUrl)}" style="color:#7c7c8a;">Unsubscribe</a>.</p>`
+    : "";
   const html = renderBasicEmail({
     heading: params.subject,
-    bodyHtml: escapeHtml(params.bodyText).replace(/\n/g, "<br/>"),
+    bodyHtml: escapeHtml(params.bodyText).replace(/\n/g, "<br/>") + unsubscribe,
   });
+  const text = params.unsubscribeUrl
+    ? `${params.bodyText}\n\nUnsubscribe: ${params.unsubscribeUrl}`
+    : params.bodyText;
 
   // HexMail per-workspace creds keep highest priority (existing behavior);
   // everything else goes through the dispatch layer so custom-provider
@@ -147,7 +155,7 @@ export async function sendEmailToLeadCore(
   let result: SendResult;
   let providerLabel: string;
   if (hexmail) {
-    result = await sendViaResend(hexmail, params.toEmail, params.subject, html, params.bodyText);
+    result = await sendViaResend(hexmail, params.toEmail, params.subject, html, text);
     providerLabel = "resend";
   } else {
     const dispatched = await sendWorkspaceEmail(sb, {
@@ -155,7 +163,7 @@ export async function sendEmailToLeadCore(
       to: params.toEmail,
       subject: params.subject,
       html,
-      text: params.bodyText,
+      text,
     });
     result = { success: dispatched.success, id: dispatched.id, error: dispatched.error };
     providerLabel = `resend:${dispatched.providerUsed}${dispatched.fellBack ? ":fallback" : ""}`;
@@ -196,23 +204,34 @@ export interface LeadForTemplate {
   company_name: string | null;
 }
 
-/** Render a HexMail email template's {{vars}} against a lead's own fields. */
+/**
+ * Render a HexMail email template's {{vars}} against a lead's own fields, then the template's own
+ * defaults. A placeholder with neither comes out blank: an email to a lead must never show
+ * "{{first_name}}".
+ */
 export function renderLeadTemplateEmail(
   template: { subject: string | null; content: string },
   lead: LeadForTemplate,
 ): { subject: string; body: string } {
-  const { body } = splitEmailContent(template.content);
+  const { body: withVars } = splitEmailContent(template.content);
+  const { body, vars } = splitContent(withVars);
+  const fullName = (lead.full_name ?? "").trim();
   const fills: Record<string, string> = {
-    full_name: lead.full_name ?? "",
-    name: lead.full_name ?? "",
+    full_name: fullName,
+    name: fullName,
+    first_name: fullName.split(/\s+/)[0] ?? "",
+    last_name: fullName.split(/\s+/).slice(1).join(" "),
     email: lead.email,
     phone: lead.phone ?? "",
     company_name: lead.company_name ?? "",
   };
-  const rendered = body.replace(/\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}/g, (_m, key) =>
-    fills[key] !== undefined ? fills[key] : `{{${key}}}`,
-  );
-  return { subject: template.subject || "A message from us", body: rendered };
+  const fill = (text: string) =>
+    text
+      .replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, (_m, key: string) =>
+        fills[key] ? fills[key] : (vars[key]?.default ?? ""),
+      )
+      .replace(/[ \t]+([,.!?])/g, "$1");
+  return { subject: fill(template.subject || "") || "A message from us", body: fill(body) };
 }
 
 /**
@@ -229,6 +248,7 @@ export async function sendTemplateEmailToLeadCore(
     lead: LeadForTemplate;
     trigger: LeadEmailTrigger;
     createdBy?: string | null;
+    unsubscribeUrl?: string | null;
   },
 ): Promise<SendResult> {
   const { data: template, error } = await sb
@@ -250,14 +270,20 @@ export async function sendTemplateEmailToLeadCore(
     trigger: params.trigger,
     templateId: params.templateId,
     createdBy: params.createdBy,
+    unsubscribeUrl: params.unsubscribeUrl,
   });
 
   if (result.success) {
-    await sb
-      .from("hexmail_templates")
-      .update({ usage_count: (template.usage_count ?? 0) + 1 })
-      .eq("id", params.templateId)
-      .catch(() => {});
+    // A Supabase query has no .catch(): chaining one threw *after* the email had gone, so a sent
+    // email was reported as failed. The count is bookkeeping — never fail the send over it.
+    try {
+      await sb
+        .from("hexmail_templates")
+        .update({ usage_count: (template.usage_count ?? 0) + 1 })
+        .eq("id", params.templateId);
+    } catch {
+      /* usage count only */
+    }
   }
 
   return result;

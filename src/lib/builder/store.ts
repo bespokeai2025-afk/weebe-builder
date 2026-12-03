@@ -808,7 +808,13 @@ export const useBuilderStore = create<State>()(
       resetTestCallCost: () => set({ testCallTotalSec: 0 }),
       loadFlow: (data) => {
         resetHistory();
-        const settings = data.replaceSettings
+        // Opening a different saved agent starts from that agent's own settings. Merging onto the
+        // previous agent's let its ids (agentId, conversationFlowId, deployedAgentName…) ride along
+        // into this one wherever its saved settings had none — then a save wrote the other agent's
+        // id into this row and failed on agents_user_id_retell_agent_id_key.
+        const opensAnotherAgent =
+          typeof data.agentRowId === "string" && data.agentRowId !== get().currentAgentRowId;
+        const settings = data.replaceSettings || opensAnotherAgent
           ? {
               ...defaultSettings,
               channelType: data.settings?.channelType ?? get().settings.channelType ?? "voice",

@@ -195,6 +195,30 @@ describe("finished STT segments before the endpoint", () => {
     expect(s.withFinishedSegments("yes")).toBe("yes");
   });
 
+  it("claims a draft that arrives with no caller turn open (Fish opening its turn late)", async () => {
+    const { CascadeSession } = await import("@/lib/voice/gateway/cascade-session");
+    const s = Object.create(CascadeSession.prototype) as Record<string, unknown> & {
+      onCallerPartial(text: string): void;
+    };
+    Object.assign(s, {
+      sttLanguage: "en",
+      callerSpeaking: false,
+      pendingUtteranceFrames: [],
+      unclaimedWordsTimer: null,
+      closed: false,
+      maybeInterruptOnWords: () => true,
+    });
+    s.onCallerPartial("Yes");
+    const timer = s.unclaimedWordsTimer as ReturnType<typeof setTimeout> | null;
+    expect(timer).not.toBeNull();
+    clearTimeout(timer!);
+
+    // While the caller is speaking, their own turn claims it.
+    Object.assign(s, { callerSpeaking: true, unclaimedWordsTimer: null });
+    s.onCallerPartial("Yes");
+    expect(s.unclaimedWordsTimer).toBeNull();
+  });
+
   it("ignores a segment that lands after the caller's utterance has ended", async () => {
     const { s, seen } = await probe({ partials: true, segmentFinalsBeforeEndpoint: true, partialCanReplaceFinal: false });
     s.callerSpeaking = false;

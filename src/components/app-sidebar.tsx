@@ -155,8 +155,7 @@ type NavItem = {
 
 // ── Fixed nav sections (approved IA — see nav restructure request) ─────────
 // Items not placed in one of these four groups (Templates, Data, Qualified,
-// Receptionist, Template Studio, HexMail + its sub-pages, Follow-Up,
-// Reseller Portal) keep their routes; they're just no longer in the primary
+// Receptionist, Template Studio, HexMail's sub-pages, Reseller Portal) keep their routes; they're just no longer in the primary
 // sidebar. "Conversations" was requested for MAIN but has no page yet, so
 // it's intentionally left out rather than pointed at the wrong route.
 const MAIN_NAV_ITEMS: NavItem[] = [
@@ -193,6 +192,9 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
   { title: "Knowledge", url: "/knowledge-centre", icon: BookOpen },
   { title: "Webforms",  url: "/leads/webforms",   icon: FormInput },
   { title: "Client Forms", url: "/client-forms",   icon: FileSignature },
+  // Dropped by the 2026-09-22 regroup with no other way in; gated by ROUTE_FEATURE_MAP like the rest.
+  { title: "Follow-Up", url: "/follow-up",        icon: Zap },
+  { title: "HexMail",   url: "/hexmail",          icon: Mail },
   { title: "Workflows", url: "/workflow-engine",  icon: GitBranch },
   { title: "Numbers",  url: "/numbers",          icon: PhoneCall },
 

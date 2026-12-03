@@ -53,6 +53,7 @@ import {
   mapToolResponseVariables,
   missingVariablesRule,
   missingReadbackTask,
+  missingValuesQuestion,
   referencedVariableNames,
   parseToolOutputVariables,
   withoutMissingReadbacks,
@@ -1027,9 +1028,9 @@ export class ConversationVm {
    * otherwise the script line keeps the gap and the model says it ("I have your last name as is
    * that correct?" on a live call).
    */
-  private speakablePrompt(raw: string): { raw: string; readbackTask: string | null } {
+  private speakablePrompt(raw: string): { raw: string; readbackTask: string | null; askMissing: string | null } {
     const { text, dropped, lines } = withoutMissingReadbacks(raw, missingVariableNames(raw, this.variables), this.variables);
-    return { raw: text, readbackTask: missingReadbackTask(dropped, lines) };
+    return { raw: text, readbackTask: missingReadbackTask(dropped, lines), askMissing: missingValuesQuestion(dropped) };
   }
 
   private routeReplyOption(edge: FlowEdge): RouteReplyOption {
@@ -2196,12 +2197,14 @@ export class ConversationVm {
 
     const messages = this.buildSpeechMessages(node, raw);
     // The fallback must not say a sentence whose value is missing either.
-    const speakableInterpolated = interpolateForSpeech(this.speakablePrompt(raw).raw, this.variables);
+    const speakable = this.speakablePrompt(raw);
+    const speakableInterpolated = interpolateForSpeech(speakable.raw, this.variables);
     // This line has now been told about any correction that did not come through.
     const correctionNoted = this.rejectedCorrections.length > 0 || this.unusableAnswers.length > 0;
     this.rejectedCorrections = [];
     this.unusableAnswers = [];
-    const fallback = spokenFallback(splitPromptScript(speakableInterpolated));
+    // With the read-back line taken out, what is left is the builder's notes on it — ask instead.
+    const fallback = speakable.askMissing ?? spokenFallback(splitPromptScript(speakableInterpolated));
     const model = nodeModel(node, this.compiled, this.fallbackModel);
     this.traceLog(
       "NODE_TASK",

@@ -431,6 +431,18 @@ export class FishLiveSttSession implements SttSession {
     return preferEnglishLatinTranscript(this.apiKey, this.options, full, frames, draft);
   }
 
+  /**
+   * Words Fish heard after the caller's turn was given up on. Fish can open its turn later than
+   * `finalizeUtterance` waits for (a quiet "Yes" right after the agent stopped): that finalize
+   * returns "", and the words stayed in Fish's open turn until the caller said something else —
+   * "Yes. Yes." on a live call. Finishes that turn and returns its text.
+   */
+  async takeUnclaimedText(): Promise<string> {
+    if (this.closed || this.finalWaiter) return "";
+    if (this.openTurn === null && this.carried.length === 0) return "";
+    return this.finalizeUtterance([]);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;

@@ -22,6 +22,8 @@ class FakeFish {
   finalText = "Yes, that's right.";
   answerFinalize = true;
   refuseConfig = false;
+  /** Off: Fish is slow to hear the speech, and the test opens the turn itself. */
+  openOnAudio = true;
   headers: Record<string, string | string[] | undefined> = {};
 
   constructor() {
@@ -40,7 +42,7 @@ class FakeFish {
           }
           this.send({ type: "session_started", seq: 0, session_id: "s", request_id: "r" });
         }
-        if (msg.type === "audio" && !this.turnOpen) {
+        if (msg.type === "audio" && !this.turnOpen && this.openOnAudio) {
           this.turnOpen = true;
           this.send({ type: "speech_start", turn_index: this.turn, audio_ms: 0 });
         }
@@ -135,6 +137,39 @@ describe("Fish realtime STT session", () => {
     const final = await session.finalizeUtterance([frame()]);
     expect(final).toBe("Yes, that's right.");
     expect(fish.received.filter((m) => m.type === "finalize")).toHaveLength(1);
+  });
+
+  it("hands over words from a turn Fish opened after the caller's finalize gave up on it", async () => {
+    // Live call: a quiet "Yes" right after the agent stopped. Fish opened its turn after the
+    // finalize had stopped waiting, so the finalize said "nothing heard" and the "Yes" stayed in
+    // Fish's turn until the caller repeated it — "Yes. Yes.".
+    fish.openOnAudio = false;
+    fish.finalText = "Yes.";
+    session = await open();
+    session.push(frame());
+    expect(await session.finalizeUtterance([frame()])).toBe("");
+
+    fish.turnOpen = true;
+    fish.send({ type: "draft", turn_index: 0, text: "Yes", settled_text: "" });
+    await tick();
+    expect(await session.takeUnclaimedText()).toBe("Yes.");
+
+    fish.openOnAudio = true;
+    fish.finalText = "Mr.";
+    session.push(frame());
+    await tick();
+    expect(await session.finalizeUtterance([frame()])).toBe("Mr.");
+  });
+
+  it("has no unclaimed words when Fish has no turn open, or a finalize is already waiting", async () => {
+    session = await open();
+    expect(await session.takeUnclaimedText()).toBe("");
+    session.push(frame());
+    await tick();
+    fish.answerFinalize = false;
+    void session.finalizeUtterance([frame()]);
+    await tick();
+    expect(await session.takeUnclaimedText()).toBe("");
   });
 
   it("sends audio in chunks of about 40 ms (Fish's 20-40 ms advice), not every small frame", async () => {

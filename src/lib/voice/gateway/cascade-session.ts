@@ -1346,12 +1346,17 @@ export class CascadeSession {
     this.unclaimedWordsTimer = setTimeout(() => {
       this.unclaimedWordsTimer = null;
       // A turn opened meanwhile — its finalize claims the words, as one turn.
-      if (this.closed || this.callerSpeaking || this.pendingUtteranceFrames.length > 0) return;
-      const text = this.stt?.takeUnclaimedText?.()?.trim() ?? "";
-      if (!text) return;
-      console.log(`${this.log} words heard with no caller turn open — taking them as the caller's turn: "${text.slice(0, 60)}"`);
+      const turnOpen = () => this.closed || this.callerSpeaking || this.pendingUtteranceFrames.length > 0;
+      if (turnOpen() || !this.stt?.takeUnclaimedText) return;
+      // Behind any turn still being processed, so its finalize claims its own words first.
       this.turnPipeline = this.turnPipeline
-        .then(() => this.processTurn([], Date.now(), null, heardAt, [Promise.resolve(text)]))
+        .then(async () => {
+          if (turnOpen()) return;
+          const text = (await this.stt?.takeUnclaimedText?.())?.trim() ?? "";
+          if (!text) return;
+          console.log(`${this.log} words heard with no caller turn open — taking them as the caller's turn: "${text.slice(0, 60)}"`);
+          await this.processTurn([], Date.now(), null, heardAt, [Promise.resolve(text)]);
+        })
         .catch((err: Error) => {
           console.error(`${this.log} processTurn unhandled: ${err.message}`);
           this.endPlayback();
@@ -1369,6 +1374,9 @@ export class CascadeSession {
   private onCallerPartial(raw: string, opts: { alreadyStable?: boolean } = {}): void {
     const normalized = normalizeEnglishLockedSttText(raw.trim(), this.sttLanguage);
     if (!normalized || normalized.length < 2) return;
+    // Words with no caller turn open, on a provider that only finishes text when asked (Fish):
+    // its turn opened after ours was given up on. Claim them unless a turn picks them up.
+    if (!this.callerSpeaking && this.pendingUtteranceFrames.length === 0) this.scheduleUnclaimedWordsCheck();
     if (this.maybeInterruptOnWords(normalized)) return;
 
     const target = this.graphVm?.peekSpeechWarmTarget(normalized) ?? null;

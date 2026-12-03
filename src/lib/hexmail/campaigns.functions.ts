@@ -165,13 +165,15 @@ export const saveHexmailCampaign = createServerFn({ method: "POST" })
     let campaignId = data.id;
 
     if (campaignId) {
+      // The visual builder saves only the name and the days. Leave out what it did not send: this
+      // used to set every edited campaign back to draft and wipe its dates, send time and audience.
       const { error } = await sb
         .from("hexmail_campaigns")
         .update({
           name: data.name,
-          description: data.description ?? null,
-          status: data.status ?? "draft",
-          config: data.config ?? {},
+          ...(data.description !== undefined ? { description: data.description ?? null } : {}),
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          ...(data.config !== undefined ? { config: data.config } : {}),
           updated_at: now,
         })
         .eq("id", campaignId)

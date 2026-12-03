@@ -508,6 +508,18 @@ export function missingReadbackTask(dropped: string[], lines: string[] = []): st
   );
 }
 
+/**
+ * A plain question for values a step reads back but nobody has given yet — what the agent says
+ * when the speech model has nothing. Reading the step's other lines instead put the builder's notes
+ * down the phone ("if mobile is not detected please ask for it read numbers back in format…").
+ */
+export function missingValuesQuestion(dropped: string[]): string | null {
+  const names = [...new Set(dropped.filter(Boolean))].map(humaniseVariableName).filter(Boolean);
+  if (names.length === 0) return null;
+  const listed = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Could I take your ${listed}, please?`;
+}
+
 /** "mobile_number" → "mobile number", for asking a caller in plain words. */
 export function humaniseVariableName(name: string): string {
   return name

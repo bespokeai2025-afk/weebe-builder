@@ -28,8 +28,18 @@ import {
   type CampaignConfig,
 } from "@/lib/hexmail/campaigns.functions";
 import { listHexmailTemplates } from "@/lib/hexmail/templates.functions";
+import { STATUS_OPTIONS } from "@/components/leads/leads-page-format";
 
-const TIMEZONES = [
+/** The browser's own zone, so a campaign sends at the time its author means. */
+function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+const COMMON_TIMEZONES = [
   "America/New_York",
   "America/Chicago",
   "America/Denver",
@@ -43,14 +53,11 @@ const TIMEZONES = [
   "Australia/Sydney",
   "UTC",
 ];
+const TIMEZONES = [...new Set([browserTimezone(), ...COMMON_TIMEZONES])];
 
-const LEAD_STATUSES = [
-  { value: "pending_action", label: "Pending Action" },
-  { value: "not_uploaded",   label: "Not Uploaded" },
-  { value: "completed",      label: "Completed" },
-  { value: "new",            label: "New Lead" },
-  { value: "contacted",      label: "Contacted" },
-];
+// The statuses leads actually have (the leads page's list). The old hard-coded list
+// (pending_action, not_uploaded, new, contacted) matched almost no real lead.
+const LEAD_STATUSES = STATUS_OPTIONS.map((s) => ({ value: s.value, label: s.label }));
 
 function SectionCard({
   icon: Icon,
@@ -90,7 +97,7 @@ export function CreateCampaignForm({ onBack, onSaved }: CreateCampaignFormProps)
     start_date: "",
     end_date: "",
     execution_time: "",
-    timezone: "America/New_York",
+    timezone: browserTimezone(),
     frequency: "daily",
     interval_days: 1,
   });

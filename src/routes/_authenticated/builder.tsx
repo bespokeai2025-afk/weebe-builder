@@ -74,7 +74,8 @@ function BuilderPage() {
       try {
         await s.recordFlowVersion(opts?.silent ? "Autosave" : "Saved");
         const snap = useBuilderStore.getState();
-        const { id } = await saveAgent({
+        const sentAgentId = (snap.settings as { agentId?: string }).agentId ?? null;
+        const { id, retellAgentId } = await saveAgent({
           data: {
             id: snap.currentAgentRowId ?? undefined,
             retellAgentId: (snap.settings as { agentId?: string }).agentId ?? null,
@@ -90,6 +91,13 @@ function BuilderPage() {
         // unless the user has switched to another agent while this save was in flight.
         const sentId = snap.currentAgentRowId ?? null;
         if (latest.currentAgentRowId === sentId && id !== sentId) latest.setCurrentAgentRowId(id);
+        // The server dropped an agent id that belongs to another agent: forget it here too (without
+        // marking the flow edited), so a later deploy can't target that other agent.
+        if (latest.currentAgentRowId === id && retellAgentId !== sentAgentId) {
+          useBuilderStore.setState((st) => ({
+            settings: { ...st.settings, agentId: retellAgentId ?? undefined },
+          }));
+        }
         if (latest.editRevision === revisionAtStart) latest.bumpSaveVersion();
         setLastSavedAt(Date.now());
         if (!opts?.silent) {

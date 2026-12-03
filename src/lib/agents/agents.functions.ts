@@ -440,13 +440,39 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
           }
         : settingsObj;
 
+    // An agent id belongs to one agent (unique per user: agents_user_id_retell_agent_id_key). When
+    // another of this user's agents already holds the id sent with this one, it was carried over
+    // from that agent — keep this agent's own id rather than fail the save (or take the other's).
+    let retellAgentId = data.retellAgentId ?? null;
+    let settingsToSave = compiledSettings;
+    if (data.id && retellAgentId) {
+      const { data: holder } = await supabase
+        .from("agents")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("retell_agent_id", retellAgentId)
+        .neq("id", data.id)
+        .limit(1)
+        .maybeSingle();
+      if (holder) {
+        const { data: own } = await supabase
+          .from("agents")
+          .select("retell_agent_id")
+          .eq("id", data.id)
+          .maybeSingle();
+        retellAgentId = (own?.retell_agent_id as string | null | undefined) ?? null;
+        const { agentId: _foreign, ...rest } = compiledSettings;
+        settingsToSave = retellAgentId ? { ...rest, agentId: retellAgentId } : rest;
+      }
+    }
+
     const base = {
       user_id: userId,
       workspace_id: workspaceId,
-      retell_agent_id: data.retellAgentId ?? null,
+      retell_agent_id: retellAgentId,
       name: data.name,
       flow_data: data.flowData,
-      settings: compiledSettings as Json,
+      settings: settingsToSave as Json,
       variables: data.variables,
       ...(typeof data.costSeconds === "number" ? { cost_seconds: data.costSeconds } : {}),
     };
@@ -469,11 +495,11 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
       // Before inserting, check for an existing row with the same Retell agent ID
       // to prevent duplicate rows when the builder store loses its currentAgentRowId.
       let existingId: string | null = null;
-      if (data.retellAgentId) {
+      if (retellAgentId) {
         const { data: existing } = await supabase
           .from("agents")
           .select("id")
-          .eq("retell_agent_id", data.retellAgentId)
+          .eq("retell_agent_id", retellAgentId)
           .eq("workspace_id", workspaceId)
           .maybeSingle();
         existingId = (existing?.id as string) ?? null;
@@ -501,7 +527,7 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
       }
     }
 
-    return { id: savedId as string };
+    return { id: savedId as string, retellAgentId };
   });
 
 /** Add seconds to an agent's cost counter (atomic-ish increment via read-modify-write). */

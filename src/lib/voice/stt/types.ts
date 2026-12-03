@@ -44,9 +44,10 @@ export interface SttSession {
   clearInputBuffer?(): void;
   /**
    * Finished text no finalize has claimed — heard while no caller turn was open — and empty the
-   * buffer. Returns "" while a finalize is pending, since that finalize will claim it.
+   * buffer. Returns "" while a finalize is pending, since that finalize will claim it. A provider
+   * that only finishes text when asked (Fish realtime) finishes the open turn here, hence a promise.
    */
-  takeUnclaimedText?(): string;
+  takeUnclaimedText?(): string | Promise<string>;
   /**
    * Conversation context for providers that use it (Fish realtime): the agent's lines, so short
    * replies like "the second one" are recognised in context.

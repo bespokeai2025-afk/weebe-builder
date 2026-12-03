@@ -129,6 +129,22 @@ export const Route = createFileRoute("/api/public/campaign-executor")({
               );
             }
 
+            // HexMail follow-up campaigns (Follow-Up Centre): sends the email steps that are due.
+            // Best-effort — never blocks the tick.
+            try {
+              const { runHexmailCampaignTick } = await import("@/lib/hexmail/campaign-runner.server");
+              const mail = await step("runHexmailCampaignTick", () => runHexmailCampaignTick());
+              if (mail.sent || mail.failed || mail.enrolled || mail.finished || mail.errors.length) {
+                console.log(
+                  `[hexmail-campaigns] campaigns=${mail.campaigns} enrolled=${mail.enrolled} sent=${mail.sent} failed=${mail.failed}` +
+                    ` finished=${mail.finished} skippedActions=${mail.skippedActions}` +
+                    (mail.errors.length ? ` errors=${mail.errors.join(" | ")}` : ""),
+                );
+              }
+            } catch (e: any) {
+              console.warn("[hexmail-campaigns] tick failed:", e?.message ?? e);
+            }
+
             // Search Console incremental sync (daily per workspace; no-ops
             // until next_sync_at is due). Best-effort.
             try {
