@@ -32,6 +32,7 @@ export const ENGINE_CONFIG_ENV = {
   platformDrainSeconds: "RAILWAY_DEPLOYMENT_DRAINING_SECONDS",
   staleCallSweepIntervalMs: "WEBEE_STALE_CALL_SWEEP_INTERVAL_MS",
   staleCallAfterMs: "WEBEE_STALE_CALL_AFTER_MS",
+  speechHistoryMessages: "WEBEE_NATIVE_SPEECH_HISTORY_MESSAGES",
   defaultPhoneCountryCode: "WEBEE_DEFAULT_PHONE_COUNTRY_CODE",
   defaultTimezone: "WEBEE_DEFAULT_TIMEZONE",
   slotSearchDefaultDays: "WEBEE_CALENDAR_SEARCH_DEFAULT_DAYS",
@@ -219,4 +220,13 @@ export function defaultTimezone(): string {
 /** A call "in progress" with no update for this long, and not live on this server, is closed off. */
 export function staleCallAfterMs(): number {
   return envNumber(ENGINE_CONFIG_ENV.staleCallAfterMs, 10 * 60_000);
+}
+
+/**
+ * Recent conversation messages each spoken reply sees, on top of the "collected this call" facts.
+ * Ten is five exchanges: enough to refer back to what the caller just said a few questions ago.
+ * More costs a few uncached tokens per turn; fewer made the agent forget recent answers.
+ */
+export function speechHistoryMessages(): number {
+  return Math.round(envNumber(ENGINE_CONFIG_ENV.speechHistoryMessages, 10));
 }

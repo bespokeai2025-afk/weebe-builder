@@ -340,7 +340,13 @@ export function validateFlow(
       }
     }
     if (n.data.kind === "note") continue;
+    // A global node that returns to the previous step is entered from anywhere and hands the call
+    // back when it's done — it has no edges of its own by design.
+    const returnsToPrevious =
+      Boolean(n.data.isGlobalNode) &&
+      (n.data.globalNodeSetting as { return_to_previous?: unknown } | undefined)?.return_to_previous === true;
     const connected =
+      returnsToPrevious ||
       edges.some((e) => e.source === n.id || e.target === n.id) ||
       (n.data.transitions ?? []).some((t) => Boolean(t.target)) ||
       nodes.some((other) => (other.data.transitions ?? []).some((t) => t.target === n.id));
@@ -364,6 +370,7 @@ export function validateFlow(
       edges.length > 0 &&
       starts.length &&
       reachable.has(n.id) &&
+      !returnsToPrevious &&
       !hasOutgoing(n.id, edges, n)
     ) {
       issues.push({

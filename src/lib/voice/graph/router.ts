@@ -221,12 +221,13 @@ export async function selectGlobalNode<T extends { condition: string }>(
 
   const userText = lastUserText(ctx.history);
   const english = ctx.englishRules !== false;
-  // The keyword gate saves a classifier call on ordinary English turns; without it (other
-  // languages) every turn is checked, or global nodes could never fire for those callers.
-  if (english && !looksLikeGlobalInterrupt(userText)) return { hit: null, method: "global_skip" };
   if (!userText.trim()) return { hit: null, method: "global_skip" };
-
   const conditions = globals.map((g) => interpolate(g.condition, ctx.variables));
+  // The gate saves a classifier call on ordinary English turns; without it (other languages) every
+  // turn is checked, or global nodes could never fire for those callers. It is read from the
+  // global nodes' OWN conditions — a fixed keyword list alone meant an emergency node ("a smell of
+  // gas") or a questions node never fired, because "I can smell gas" matched none of its words.
+  if (english && !globalGateOpens(userText, conditions)) return { hit: null, method: "global_skip" };
 
   const heuristicGlobal = english ? tryHeuristicGlobalIndex(conditions, userText) : null;
   if (heuristicGlobal !== null) {
@@ -667,6 +668,42 @@ export function looksLikeNameAnswer(userText: string): boolean {
  * Retell-style fast path: skip the global classifier unless the caller might be
  * triggering an interrupt handler (human, stop, transfer, …).
  */
+const GATE_STOPWORDS = new Set(
+  "the and for are but not you your with that this from they them their there what when where which who whom will would could should about into over under than then have has had been being does did doing just only also very more most some such like want wants says said tells asks caller user agent call calls something someone anything anyone".split(
+    " ",
+  ),
+);
+
+/** Content words, roughly stemmed ("leaking" → "leak", "sparks" → "spark"). */
+function gateWords(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of text.toLowerCase().split(/[^a-z0-9']+/)) {
+    const w = raw.replace(/'s$/, "");
+    if (w.length < 3 || GATE_STOPWORDS.has(w)) continue;
+    out.add(w.replace(/(ing|ed|es|s)$/, "") || w);
+  }
+  return out;
+}
+
+/** A global condition about the caller asking something — such a node should see their questions. */
+function conditionIsAboutQuestions(condition: string): boolean {
+  // "asks a question / asks how… / asks about…", not "asks to speak to a person".
+  return /\b(questions?|enquir\w*|wonder\w*)\b|\bask(s|ing)?\s+(about|a|an|how|what|whether|if|why|when|where|which)\b/i.test(condition);
+}
+
+/**
+ * Whether a turn could match any global node, so the classifier is worth consulting: the general
+ * interrupt cues, words shared with a global node's own condition, or a question when some global
+ * node is about questions.
+ */
+export function globalGateOpens(userText: string, conditions: string[]): boolean {
+  if (looksLikeGlobalInterrupt(userText)) return true;
+  if (looksLikeCallerQuestion(userText) && conditions.some(conditionIsAboutQuestions)) return true;
+  const said = gateWords(userText);
+  if (said.size === 0) return false;
+  return conditions.some((c) => [...gateWords(c)].some((w) => said.has(w)));
+}
+
 export function looksLikeGlobalInterrupt(userText: string): boolean {
   const t = userText.trim().toLowerCase();
   if (!t) return false;

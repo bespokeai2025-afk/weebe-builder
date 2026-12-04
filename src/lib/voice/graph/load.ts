@@ -44,6 +44,8 @@ export function loadFlowFromAgent(
   flowData: unknown,
   settings: unknown,
   dynamicVariables: Record<string, VariableValue> = {},
+  /** The agent row's `variables` column — where the builder saves the agent's declared fields. */
+  agentVariables?: unknown,
 ): LoadedFlow {
   const warnings: string[] = [];
   const cfg = isRecord(settings) ? settings : {};
@@ -56,13 +58,19 @@ export function loadFlowFromAgent(
 
   const nodes = Array.isArray(data.nodes) ? data.nodes : [];
   const edges = Array.isArray(data.edges) ? data.edges : [];
+  // The builder saves an agent's fields in the row's `variables` column, not in flow_data or
+  // settings. Reading only those two left every builder-saved agent with no declared fields: the
+  // engine captured nothing from the caller's replies, so its "collected this call — do not
+  // re-ask" list stayed empty and the agent asked again for things it had already been told.
   const declared = Array.isArray(published?.variables)
     ? published.variables
-    : Array.isArray(data.variables)
+    : Array.isArray(data.variables) && data.variables.length
       ? data.variables
-      : Array.isArray(cfg.variables)
+      : Array.isArray(cfg.variables) && cfg.variables.length
         ? cfg.variables
-        : [];
+        : Array.isArray(agentVariables)
+          ? agentVariables
+          : [];
 
   let flow: ConversationFlow = {};
   try {

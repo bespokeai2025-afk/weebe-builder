@@ -150,7 +150,7 @@ export async function buildGraphRuntime(
       settings = isRecord(options.settings) ? options.settings : stored;
 
       if (!providedFlow) {
-        const loaded = loadFlowFromAgent(data.flow_data, stored, variables);
+        const loaded = loadFlowFromAgent(data.flow_data, stored, variables, (data as { variables?: unknown }).variables);
         builderNodes = loaded.builderNodes;
         warnings.push(...loaded.warnings);
         variables = loaded.variables;

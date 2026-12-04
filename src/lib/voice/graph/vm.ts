@@ -33,7 +33,7 @@ import {
 } from "./flow";
 import { shouldCaptureCollectAnswer } from "./collect-variable.shared";
 import { edgeGateVars, missingGateVars, splitElseEdge } from "./required-details.shared";
-import { identifierExtractionWaitMs, maxDetailReasks, toolArgsWaitMs } from "../engine-config.shared";
+import { identifierExtractionWaitMs, maxDetailReasks, speechHistoryMessages, toolArgsWaitMs } from "../engine-config.shared";
 import { inferFieldKind } from "./extraction-validation.shared";
 import { normaliseSpokenEmails } from "./spoken-identifiers.shared";
 import { validateExtractedValue } from "./extraction-validation.shared";
@@ -315,8 +315,6 @@ function looksLikeUserQuestion(text: string): boolean {
  */
 const MAX_SPECULATIVE_FANOUT = 3;
 
-/** Conversation messages the speech model sees each turn — three exchanges. */
-const SPEECH_HISTORY_MESSAGES = 6;
 
 export type SpeechWarmTarget =
   | { kind: "static"; text: string }
@@ -1073,7 +1071,7 @@ export class ConversationVm {
     );
     return [
       { role: "system", content: system.join("\n") },
-      ...this.history.slice(-SPEECH_HISTORY_MESSAGES),
+      ...this.history.slice(-speechHistoryMessages()),
       { role: "system", content: ROUTE_REPLY_TAIL },
     ];
   }
@@ -2418,10 +2416,10 @@ export class ConversationVm {
     // Recent turns, not just the caller's last line. With only that line the model generated every
     // reply in isolation — it could not see that it had opened its previous three replies with
     // "Thank you, Arjo.", so the rule against repeating itself had nothing to act on, and every
-    // turn came out the same shape. Three exchanges is enough to vary openers and stay coherent
-    // without dragging in earlier nodes' topics. Sits after the cached prefix, so it adds only a
+    // turn came out the same shape. How many is engine config (`speechHistoryMessages`); three
+    // exchanges proved too few — callers were asked again for what they'd said a few steps back. Sits after the cached prefix, so it adds only a
     // few uncached tokens per turn.
-    const recent = this.history.slice(-SPEECH_HISTORY_MESSAGES);
+    const recent = this.history.slice(-speechHistoryMessages());
     // The node's task again, AFTER the history. With the whole persona above and a few turns of
     // conversation below, the model sometimes picked "the obvious next qualification question"
     // over the node's own: on a live call the vacant-or-rented node asked "Is it freehold or
