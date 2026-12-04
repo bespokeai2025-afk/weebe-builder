@@ -19,6 +19,7 @@ import { arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   Phone,
+  Plus,
   Mail,
   Building2,
   ExternalLink,
@@ -59,6 +60,7 @@ import {
 } from "@/lib/pipeline/pipeline.functions";
 import { PipelineLeadDrawer } from "@/components/pipeline/PipelineLeadDrawer";
 import { StageConversionPanel } from "@/components/pipeline/StageConversionPanel";
+import { AddLeadDialog } from "@/components/leads/AddLeadDialog";
 import { CampaignPickerDialog } from "@/components/hexmail/CampaignPickerDialog";
 
 export const Route = createFileRoute("/_authenticated/pipeline")({
@@ -562,6 +564,7 @@ function PipelinePage() {
   const [campaignPickerOpen, setCampaignPickerOpen] = useState(false);
 
   const [showConversion, setShowConversion] = useState(true);
+  const [addLeadOpen, setAddLeadOpen] = useState(false);
   useEffect(() => {
     try {
       if (localStorage.getItem("pipeline-show-conversion") === "0") setShowConversion(false);
@@ -792,6 +795,10 @@ function PipelinePage() {
                 Manage Leads
               </button>
             </Link>
+            <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => setAddLeadOpen(true)}>
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              Add Lead
+            </Button>
           </div>
         </div>
       </div>
@@ -856,6 +863,9 @@ function PipelinePage() {
           </DndContext>
         )}
       </div>
+
+      {/* Add a lead by hand — the dialog refreshes the board when it saves */}
+      <AddLeadDialog open={addLeadOpen} onOpenChange={setAddLeadOpen} />
 
       {/* Lead detail drawer */}
       <PipelineLeadDrawer

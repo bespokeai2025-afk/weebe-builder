@@ -50,10 +50,9 @@ import {
   scheduleQualificationCalls,
   fireScheduledCalls,
   removeLeads,
-  upsertLead,
 } from "@/lib/dashboard/leads.functions";
 import { pageLevelRank } from "@/lib/permissions/permissions.shared";
-import { buildManualLeadPayload, isManualLeadSubmittable } from "@/lib/dashboard/manual-lead.shared";
+import { AddLeadDialog } from "@/components/leads/AddLeadDialog";
 import { LeadAiAssistantPanel, type AssistantTarget } from "@/components/leads/LeadAiAssistantPanel";
 import { useSalesAssistantAccess } from "@/hooks/useSalesAssistantAccess";
 import { getWbahContactCallHistory, getWbahCallDetail } from "@/lib/integrations/webespokeEnterprise/wbah-workspace.server";
@@ -169,9 +168,6 @@ function LeadsPage() {
   const canUseAssistant = useSalesAssistantAccess();
   const [assistantTarget, setAssistantTarget] = useState<AssistantTarget | null>(null);
   const [addLeadOpen, setAddLeadOpen] = useState(false);
-  const emptyNewLead = { full_name: "", phone: "", email: "", company_name: "", notes: "" };
-  const [newLead, setNewLead] = useState(emptyNewLead);
-  const upsertLeadFn = useServerFn(upsertLead);
   const [firingScheduled, setFiringScheduled] = useState(false);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
@@ -314,21 +310,6 @@ function LeadsPage() {
     throwOnError: false,
   });
 
-  // Declared after leadsQ/statsQ because onSuccess refetches both.
-  const createLead = useMutation({
-    mutationFn: () =>
-      // Status is deliberately unset so the table default applies rather than
-      // this dialog inventing one.
-      upsertLeadFn({ data: buildManualLeadPayload(newLead) }),
-    onSuccess: () => {
-      toast.success("Lead added");
-      setNewLead(emptyNewLead);
-      setAddLeadOpen(false);
-      leadsQ.refetch();
-      statsQ.refetch();
-    },
-    onError: (e: Error) => toast.error("Could not add lead", { description: e.message }),
-  });
 
   const agentsQ = useQuery({
     queryKey: ["dashboard-live-agents"],
@@ -1592,125 +1573,20 @@ function LeadsPage() {
         />
       )}
 
-      {/* Manual lead entry. upsertLead already handles the insert, the new-lead
-          notification and the auto-call trigger, so this is only the form. */}
       <LeadAiAssistantPanel
         target={assistantTarget}
         onOpenChange={(o) => !o && setAssistantTarget(null)}
       />
 
-      <Dialog
+      {/* Manual lead entry — the server adds the lead, notifies and starts auto-call as for any new lead. */}
+      <AddLeadDialog
         open={addLeadOpen}
-        onOpenChange={(o) => {
-          setAddLeadOpen(o);
-          if (!o) setNewLead(emptyNewLead);
+        onOpenChange={setAddLeadOpen}
+        onCreated={() => {
+          leadsQ.refetch();
+          statsQ.refetch();
         }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add a lead</DialogTitle>
-            <DialogDescription>
-              Phone number is required — it is how calls and WhatsApp replies are matched back to
-              this lead.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="nl-phone" className="text-xs">
-                Phone <span className="text-destructive">*</span>
-              </Label>
-              <Input
-                id="nl-phone"
-                type="tel"
-                value={newLead.phone}
-                onChange={(e) => setNewLead({ ...newLead, phone: e.target.value })}
-                placeholder="+44 7700 900000"
-                className="h-8 text-sm"
-                autoFocus
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="nl-name" className="text-xs">
-                Full name
-              </Label>
-              <Input
-                id="nl-name"
-                value={newLead.full_name}
-                onChange={(e) => setNewLead({ ...newLead, full_name: e.target.value })}
-                placeholder="Jane Smith"
-                className="h-8 text-sm"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label htmlFor="nl-email" className="text-xs">
-                  Email
-                </Label>
-                <Input
-                  id="nl-email"
-                  type="email"
-                  value={newLead.email}
-                  onChange={(e) => setNewLead({ ...newLead, email: e.target.value })}
-                  placeholder="jane@example.com"
-                  className="h-8 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="nl-company" className="text-xs">
-                  Company
-                </Label>
-                <Input
-                  id="nl-company"
-                  value={newLead.company_name}
-                  onChange={(e) => setNewLead({ ...newLead, company_name: e.target.value })}
-                  placeholder="Acme Ltd"
-                  className="h-8 text-sm"
-                />
-              </div>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="nl-notes" className="text-xs">
-                Notes
-              </Label>
-              <Input
-                id="nl-notes"
-                value={newLead.notes}
-                onChange={(e) => setNewLead({ ...newLead, notes: e.target.value })}
-                placeholder="Where this lead came from, what they asked for…"
-                className="h-8 text-sm"
-              />
-            </div>
-            <p className="text-[10px] text-muted-foreground">
-              Saved with source “Manual entry”. If auto-call is enabled for this workspace, adding a
-              lead can start a qualification call straight away.
-            </p>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setAddLeadOpen(false)}
-              disabled={createLead.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => createLead.mutate()}
-              disabled={createLead.isPending || !isManualLeadSubmittable(newLead)}
-            >
-              {createLead.isPending ? (
-                <>
-                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                  Adding…
-                </>
-              ) : (
-                "Add lead"
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      />
     </DashboardPage>
   );
 }

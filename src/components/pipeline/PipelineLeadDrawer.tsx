@@ -70,6 +70,7 @@ import { CampaignPickerDialog } from "@/components/hexmail/CampaignPickerDialog"
 
 import { RelativeTime } from "@/components/ui/relative-time";
 import { LeadInteractionHistory } from "@/components/pipeline/LeadInteractionHistory";
+import { SalesIntakeDetails } from "@/components/leads/SalesIntakeDetails";
 
 function fmtDatetime(iso: string) {
   return new Intl.DateTimeFormat("en-US", {
@@ -611,6 +612,17 @@ export function PipelineLeadDrawer({ lead, open, onOpenChange, onSaleAmountSaved
                     </div>
                   </div>
                 )}
+              </section>
+              <Separator className="bg-border dark:bg-white/[0.06]" />
+            </>
+          )}
+
+          {/* ── Sales details (from the Add Lead form) ─────────────────────── */}
+          {lead.salesIntake && (
+            <>
+              <section className="space-y-3">
+                <SectionLabel>Sales details</SectionLabel>
+                <SalesIntakeDetails intake={lead.salesIntake} />
               </section>
               <Separator className="bg-border dark:bg-white/[0.06]" />
             </>

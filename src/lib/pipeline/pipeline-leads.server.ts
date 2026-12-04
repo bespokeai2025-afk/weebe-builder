@@ -17,6 +17,7 @@ import {
 import { getWbahCallsAggregate } from "@/lib/integrations/webespokeEnterprise/wbah-leads.server";
 import { belongsOnSalesPipeline } from "@/lib/whatsapp/campaign-leads.shared";
 
+import { readSalesIntake } from "@/lib/leads/sales-intake.shared";
 import type { PipelineLead } from "./pipeline.functions";
 import { effectiveStage, type PipelineStage } from "./pipeline-stages.shared";
 
@@ -71,6 +72,7 @@ function mapLead(
     hasBooking: bookedIds.has(id),
     hasNotes: notedIds.has(id),
     hasDocuments: normPhone ? docsPhones.has(normPhone) : false,
+    salesIntake: readSalesIntake(lead.meta),
   };
 }
 

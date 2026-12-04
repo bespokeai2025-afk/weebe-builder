@@ -1,3 +1,4 @@
+import type { SalesIntake } from "@/lib/leads/sales-intake.shared";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -51,6 +52,8 @@ export type PipelineLead = {
   hasBooking: boolean;
   hasNotes: boolean;
   hasDocuments: boolean;
+  /** Details recorded when the lead was added by hand (Add Lead form). */
+  salesIntake?: SalesIntake | null;
 };
 
 function normWbahBookingStatus(status: string | null | undefined): string {
