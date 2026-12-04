@@ -20,8 +20,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** Generous on purpose: a real call can sit quiet during a long IVR wait or hold. */
-const STALE_AFTER_MS = 10 * 60 * 1000;
+import { staleCallAfterMs } from "../engine-config.shared";
 
 export interface StaleCallSweepResult {
   checked: number;
@@ -40,7 +39,8 @@ export async function sweepStaleNativeCalls(
   /** Calls known to be live on this process (their `retell_call_id`) — never closed. */
   liveCallIds: ReadonlySet<string> = new Set(),
 ): Promise<StaleCallSweepResult> {
-  const cutoff = new Date(now - STALE_AFTER_MS).toISOString();
+  // Generous by default: a real call can sit quiet during a long IVR wait or hold.
+  const cutoff = new Date(now - staleCallAfterMs()).toISOString();
 
   const { data: stale, error } = await sb
     .from("calls")

@@ -12,7 +12,7 @@ export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
     [
       "Follow up on",
       intake.followUpDate
-        ? new Date(`${intake.followUpDate}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+        ? new Date(`${intake.followUpDate}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
         : null,
     ],
   ];

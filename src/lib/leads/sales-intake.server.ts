@@ -13,6 +13,8 @@ import { STAGE_TO_STATUS } from "@/lib/pipeline/pipeline-stages.shared";
 import {
   buildSalesIntakeOptions,
   readSalesIntake,
+  readSalesIntakeLists,
+  type SalesIntakeLists,
   salesIntakeFromDraft,
   type SalesAgentRef,
   type SalesIntake,
@@ -30,7 +32,7 @@ export async function getSalesIntakeOptionsCore(workspaceId: string, userId: str
   const perms = await resolvePermissions(workspaceId, userId);
   if (!perms.isMember) throw new Error("Not a member of this workspace");
 
-  const [{ data: rows }, { data: myProfile }] = await Promise.all([
+  const [{ data: rows }, { data: myProfile }, lists] = await Promise.all([
     sb
       .from("leads")
       .select("meta")
@@ -39,6 +41,7 @@ export async function getSalesIntakeOptionsCore(workspaceId: string, userId: str
       .order("created_at", { ascending: false })
       .limit(OPTION_HISTORY_LIMIT),
     sb.from("profiles").select("full_name, email").eq("user_id", userId).maybeSingle(),
+    readWorkspaceLists(workspaceId),
   ]);
   const used = ((rows ?? []) as Array<{ meta: unknown }>)
     .map((r) => readSalesIntake(r.meta))
@@ -55,7 +58,40 @@ export async function getSalesIntakeOptionsCore(workspaceId: string, userId: str
     const { listAssignableMembersCore } = await import("./lead-assignment.server");
     members = (await listAssignableMembersCore(workspaceId, userId)).map((m) => ({ name: m.name, userId: m.userId }));
   }
-  return buildSalesIntakeOptions(used, members, me?.name ? me : null);
+  return buildSalesIntakeOptions(used, members, me?.name ? me : null, lists);
+}
+
+async function readWorkspaceLists(workspaceId: string): Promise<SalesIntakeLists> {
+  const { data, error } = await sb
+    .from("workspace_settings")
+    .select("sales_intake_options")
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  // Before the migration adds the column the form still works, on typed values alone.
+  if (error) return readSalesIntakeLists(null);
+  return readSalesIntakeLists(data?.sales_intake_options);
+}
+
+/** Replace the workspace's dropdown lists. Needs edit access to leads. */
+export async function saveSalesIntakeListsCore(workspaceId: string, userId: string, lists: unknown): Promise<SalesIntakeLists> {
+  const perms = await resolvePermissions(workspaceId, userId);
+  if (!perms.isMember) throw new Error("Not a member of this workspace");
+  const { pageLevelRank } = await import("@/lib/permissions/permissions.shared");
+  if (pageLevelRank(String(perms.pageAccess?.leads ?? "hidden")) < pageLevelRank("edit")) {
+    throw new Error("You don't have permission to change these lists.");
+  }
+  const clean = readSalesIntakeLists(lists);
+  const { error } = await sb
+    .from("workspace_settings")
+    .update({ sales_intake_options: clean })
+    .eq("workspace_id", workspaceId);
+  if (error) {
+    if (/sales_intake_options/.test(error.message)) {
+      throw new Error("Run the migration 20261205000000_workspace_sales_intake_options.sql first.");
+    }
+    throw new Error(error.message);
+  }
+  return clean;
 }
 
 export interface DuplicateLead {

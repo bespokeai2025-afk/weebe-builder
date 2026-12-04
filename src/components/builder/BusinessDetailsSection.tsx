@@ -2,7 +2,7 @@
  * "Business details": the agent's own variables — {{business_name}}, {{agent_name}} … — with the
  * value used on every call. A value passed with a call (CRM, dialer, test form) wins.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Building2, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -10,13 +10,13 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { useBuilderStore } from "@/lib/builder/store";
 import { normalizeVariableName, type AgentDefaultVariable } from "@/lib/builder/default-variables.shared";
-
-/** Offered as one-click adds; any other name can be typed. */
-const SUGGESTED = ["business_name", "agent_name", "service_area", "opening_hours", "website", "emergency_number"];
+import { unknownTemplateVars } from "@/lib/builder/flow-variables";
 
 export function BusinessDetailsSection() {
   const list = useBuilderStore((s) => s.settings.defaultVariables) ?? [];
   const setSettings = useBuilderStore((s) => s.setSettings);
+  const nodes = useBuilderStore((s) => s.nodes);
+  const declared = useBuilderStore((s) => s.variables);
   const [newName, setNewName] = useState("");
 
   const save = (next: AgentDefaultVariable[]) => setSettings({ defaultVariables: next });
@@ -33,7 +33,11 @@ export function BusinessDetailsSection() {
     save([...list, { name, value: "" }]);
     setNewName("");
   };
-  const unused = SUGGESTED.filter((n) => !list.some((v) => v.name === n));
+  // Offered as one-click adds: {{variables}} the prompts use that nothing defines yet.
+  const unused = useMemo(
+    () => [...new Set(unknownTemplateVars(nodes, declared, list).map((h) => h.name))].slice(0, 12),
+    [nodes, declared, list],
+  );
 
   return (
     <Collapsible className="rounded-lg border border-border dark:border-white/[0.06] bg-muted/20 dark:bg-white/[0.01]">
@@ -104,7 +108,8 @@ export function BusinessDetailsSection() {
         </form>
 
         {unused.length > 0 && (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[9px] text-muted-foreground">Used in prompts, not set:</span>
             {unused.map((n) => (
               <button
                 key={n}

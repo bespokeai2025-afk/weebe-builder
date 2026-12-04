@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  INTEGRATION_KINDS,
   buildSalesIntakeOptions,
+  readSalesIntakeLists,
   cleanIntegrations,
   emptySalesLeadDraft,
   invalidSalesLeadFields,
@@ -101,23 +101,48 @@ describe("option lists", () => {
     ),
   ];
   const me = { name: "Priya Shah", userId: "00000000-0000-4000-8000-000000000001" };
-  const opts = buildSalesIntakeOptions(used, [{ name: "Alex Bell", userId: "00000000-0000-4000-8000-000000000002" }, me], me);
+  // The workspace's own lists, as stored in workspace_settings.sales_intake_options.
+  const lists = readSalesIntakeLists({
+    industries: ["Retail", "Professional services", "retail"],
+    leadSources: ["Referral", "Website"],
+    integrationKinds: [{ kind: "CRM", tools: ["HubSpot"] }, { kind: "Calendar", tools: [] }],
+    junk: 1,
+  });
+  const opts = buildSalesIntakeOptions(used, [{ name: "Alex Bell", userId: "00000000-0000-4000-8000-000000000002" }, me], me, lists);
 
-  it("offers values typed on earlier leads after the defaults, without repeating one in another case", () => {
-    expect(opts.industries).toContain("Bakery");
-    expect(opts.industries.indexOf("Bakery")).toBeGreaterThan(opts.industries.indexOf("Professional services"));
-    expect(opts.leadSources.filter((s) => s.toLowerCase() === "referral")).toEqual(["Referral"]);
-    expect(opts.needs).toContain("Answer the phone in Welsh");
+  it("ships no lists of its own: a workspace with none starts empty and learns from its leads", () => {
+    const bare = buildSalesIntakeOptions([], [], null);
+    expect(bare.industries).toEqual([]);
+    expect(bare.integrationKinds).toEqual([]);
+    expect(buildSalesIntakeOptions(used, [], null).industries).toEqual(["Bakery"]);
   });
 
-  it("adds new tools to a known kind and new kinds after the built-in ones", () => {
-    expect(opts.integrationKinds.find((k) => k.kind === "CRM")?.tools).toContain("Capsule");
-    expect(opts.integrationKinds.slice(0, INTEGRATION_KINDS.length).map((k) => k.kind)).toEqual(INTEGRATION_KINDS.map((k) => k.kind));
+  it("offers the workspace's list first, then values typed on earlier leads, without repeating one in another case", () => {
+    expect(lists.industries).toEqual(["Retail", "Professional services"]);
+    expect(opts.industries).toEqual(["Retail", "Professional services", "Bakery"]);
+    expect(opts.leadSources.filter((s) => s.toLowerCase() === "referral")).toEqual(["Referral"]);
+    expect(opts.needs).toEqual(["Answer the phone in Welsh"]);
+  });
+
+  it("adds new tools to a listed kind and new kinds after the listed ones", () => {
+    expect(opts.integrationKinds.map((k) => k.kind)).toEqual(["CRM", "Calendar", "Stock control"]);
+    expect(opts.integrationKinds[0]!.tools).toEqual(["HubSpot", "Capsule"]);
     expect(opts.integrationKinds.at(-1)).toEqual({ kind: "Stock control", tools: ["Unleashed"] });
   });
 
   it("lists the signed-in user first, then members, then names typed before — each once", () => {
     expect(opts.salesAgents.map((a) => a.name)).toEqual(["Priya Shah", "Alex Bell", "Tom (freelance)"]);
     expect(opts.salesAgents[2]!.userId).toBeNull();
+  });
+});
+
+import { parseIntegrationLines } from "@/components/leads/SalesIntakeListsDialog";
+
+describe("editing the integration list", () => {
+  it('reads "Kind: tool, tool" lines, merging repeats', () => {
+    expect(parseIntegrationLines("Calendar: Google Calendar, Outlook\nCRM\n\ncalendar: Cal.com\n: orphan")).toEqual([
+      { kind: "Calendar", tools: ["Google Calendar", "Outlook", "Cal.com"] },
+      { kind: "CRM", tools: [] },
+    ]);
   });
 });

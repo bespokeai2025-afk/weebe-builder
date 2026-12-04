@@ -12,6 +12,7 @@
  */
 
 import type { VariableValue } from "./types";
+import { defaultTimezone } from "../engine-config.shared";
 
 const PLACEHOLDER = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\}\}/g;
 
@@ -382,7 +383,7 @@ function resolveLocale(runtime: Record<string, VariableValue>): string {
  * (`lookupRuntimeValue` has no settings in scope at all, only the variable map), so this is the
  * same "assume UK" default already made elsewhere (`wbahDateTimeOptions`), not a new one.
  */
-const FALLBACK_TIMEZONE = "Europe/London";
+const FALLBACK_TIMEZONE = defaultTimezone();
 
 /**
  * The flow's own `timezone` variable (any IANA name) wins, then the deployment's

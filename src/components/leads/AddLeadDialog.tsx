@@ -20,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { createSalesLead, getSalesIntakeOptions } from "@/lib/leads/sales-intake.functions";
+import { SalesIntakeListsDialog } from "@/components/leads/SalesIntakeListsDialog";
 import {
   STARTING_STAGES,
   emptySalesLeadDraft,
@@ -58,6 +59,7 @@ export function AddLeadDialog({
   const [draft, setDraft] = useState<SalesLeadDraft>(() => emptySalesLeadDraft());
   const [triedSubmit, setTriedSubmit] = useState(false);
   const [duplicate, setDuplicate] = useState<Duplicate | null>(null);
+  const [listsOpen, setListsOpen] = useState(false);
   const set = <K extends keyof SalesLeadDraft>(key: K, value: SalesLeadDraft[K]) => {
     setDraft((d) => ({ ...d, [key]: value }));
     if (key === "phone" || key === "email") setDuplicate(null);
@@ -138,7 +140,12 @@ export function AddLeadDialog({
           <DialogTitle>Add a lead</DialogTitle>
           <DialogDescription>
             Fields marked <span className="text-destructive">*</span> are required. In the lists, pick an option or type a
-            new one — it'll be offered again next time.
+            new one — it'll be offered again next time.{" "}
+            {options && (
+              <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={() => setListsOpen(true)}>
+                Edit lists
+              </button>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -152,13 +159,13 @@ export function AddLeadDialog({
               <Input id="al-name" value={draft.full_name} onChange={(e) => set("full_name", e.target.value)} placeholder="Jane Smith" className="h-8 text-sm" autoFocus />
             </Field>
             <Field label="Mobile number" required invalid={flag("Mobile number")} hint="Calls, texts and WhatsApp replies are matched to the lead by this number.">
-              <Input id="al-phone" type="tel" value={draft.phone} onChange={(e) => set("phone", e.target.value)} placeholder="07700 900123" className="h-8 text-sm" />
+              <Input id="al-phone" type="tel" value={draft.phone} onChange={(e) => set("phone", e.target.value)} placeholder="Mobile number" className="h-8 text-sm" />
             </Field>
             <Field label="Business name" required invalid={flag("Business name")}>
-              <Input id="al-company" value={draft.company_name} onChange={(e) => set("company_name", e.target.value)} placeholder="Smith Electrical Ltd" className="h-8 text-sm" />
+              <Input id="al-company" value={draft.company_name} onChange={(e) => set("company_name", e.target.value)} placeholder="Business name" className="h-8 text-sm" />
             </Field>
             <Field label="Email" invalid={flag("Email")}>
-              <Input id="al-email" type="email" value={draft.email} onChange={(e) => set("email", e.target.value)} placeholder="jane@smithelectrical.co.uk" className="h-8 text-sm" />
+              <Input id="al-email" type="email" value={draft.email} onChange={(e) => set("email", e.target.value)} placeholder="name@company.com" className="h-8 text-sm" />
             </Field>
           </FormSection>
 
@@ -167,7 +174,7 @@ export function AddLeadDialog({
               <CreatableCombobox id="al-industry" noun="industry" options={options?.industries ?? []} value={draft.industry} onChange={(v) => set("industry", v)} placeholder="Choose or type an industry" aria-invalid={flag("Industry")} />
             </Field>
             <Field label="Town or postcode">
-              <Input id="al-area" value={draft.area} onChange={(e) => set("area", e.target.value)} placeholder="Leeds, LS6" className="h-8 text-sm" />
+              <Input id="al-area" value={draft.area} onChange={(e) => set("area", e.target.value)} placeholder="Town or postcode" className="h-8 text-sm" />
             </Field>
             <Field label="Team size">
               <CreatableCombobox id="al-team" noun="team size" options={options?.teamSizes ?? []} value={draft.teamSize} onChange={(v) => set("teamSize", v)} placeholder="Choose team size" />
@@ -214,13 +221,15 @@ export function AddLeadDialog({
 
           <FormSection title="What they need" single>
             <Field label="What do they want it for?" hint="Pick all that apply, or type your own.">
-              <CreatableCombobox multiple id="al-needs" noun="need" options={options?.needs ?? []} value={draft.needs} onChange={(v) => set("needs", v)} placeholder="e.g. answer calls 24/7, book site visits" />
+              <CreatableCombobox multiple id="al-needs" noun="need" options={options?.needs ?? []} value={draft.needs} onChange={(v) => set("needs", v)} placeholder="Pick or type what they need" />
             </Field>
           </FormSection>
 
           <FormSection title="Integrations required" single>
             <p className="-mt-1 text-[11px] text-muted-foreground">
-              Tick each system we'd need to connect to, then pick or type the tool they use.
+              {kinds.length
+                ? "Tick each system we'd need to connect to, then pick or type the tool they use."
+                : "No integration types yet. Add one below, or set your list with Edit lists."}
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               {kinds.map((k) => {
@@ -297,6 +306,8 @@ export function AddLeadDialog({
             </div>
           </div>
         )}
+
+        {options && <SalesIntakeListsDialog open={listsOpen} onOpenChange={setListsOpen} lists={options.lists} />}
 
         <DialogFooter className="items-center gap-2 sm:justify-between">
           <p className="text-[11px] text-muted-foreground">

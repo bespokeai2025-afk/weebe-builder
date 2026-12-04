@@ -14,6 +14,8 @@
  */
 
 /** Builder preset id (the function node's `tool_id`) → the tool type the call engine runs. */
+import { defaultPhoneCountryCode, slotNearestSearchDays, slotSearchDefaultDays, slotSearchMaxDays } from "../engine-config.shared";
+
 export const CALCOM_TOOL_TYPES: Record<string, "check_availability_cal" | "book_appointment_cal"> = {
   check_availability: "check_availability_cal",
   book_appointment: "book_appointment_cal",
@@ -51,7 +53,7 @@ export const CALCOM_TOOL_PARAMETERS: Record<"check_availability_cal" | "book_app
       email: { type: "string", description: "The caller's email address, as confirmed with them." },
       phone: { type: "string", description: "The caller's phone number, if known." },
       notes: { type: "string", description: "A short summary of what the appointment is about." },
-      address: { type: "string", description: "The address the appointment is at (for a site visit: the property's address and postcode), as confirmed with the caller." },
+      address: { type: "string", description: "Where the appointment takes place, if it's at the caller's address — as confirmed with them. Leave empty otherwise." },
     },
     required: ["start", "name", "email"],
   },
@@ -92,6 +94,8 @@ export function withCalcomTools(input: {
   /** The agent's `settings.booking`. */
   booking?: unknown;
   workspace?: CalcomDefaults | null;
+  /** The agent's calling code (digits), for writing a national number such as 07700 900123 in full. */
+  phoneCountryCode?: string | null;
 }): Array<Record<string, unknown>> {
   const presets = calcomPresetNodes(input.flowNodes);
   const tools = input.tools.map((t) => ({ ...t }));
@@ -131,6 +135,7 @@ export function withCalcomTools(input: {
       cal_api_key: apiKey,
       event_type_id: eventTypeId,
       ...(timezone ? { timezone } : {}),
+      ...(text(input.phoneCountryCode) ? { phone_country_code: text(input.phoneCountryCode).replace(/\D/g, "") } : {}),
     };
     if (existing >= 0) tools[existing] = tool;
     else tools.push(tool);
@@ -155,8 +160,6 @@ function addDays(isoDay: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** How far ahead to look when the day asked for has nothing free. */
-export const NEAREST_SLOT_SEARCH_DAYS = 14;
 
 /**
  * The days to search, made safe. The model fills these in from the conversation and, with no
@@ -164,25 +167,61 @@ export const NEAREST_SLOT_SEARCH_DAYS = 14;
  * caller was told there were no slots at all. A missing or unreadable start is today; a past one
  * becomes today; the end is at least the start and at most a month after it.
  */
-export function availabilityWindow(startRaw: unknown, endRaw: unknown, today: string): { start: string; end: string } {
+export function availabilityWindow(
+  startRaw: unknown,
+  endRaw: unknown,
+  today: string,
+  limits: { defaultDays: number; maxDays: number } = { defaultDays: slotSearchDefaultDays(), maxDays: slotSearchMaxDays() },
+): { start: string; end: string } {
   const start0 = String(startRaw ?? "").trim().slice(0, 10);
   const end0 = String(endRaw ?? "").trim().slice(0, 10);
   const start = ISO_DAY.test(start0) && start0 >= today ? start0 : today;
-  let end = ISO_DAY.test(end0) ? end0 : addDays(start, 6);
-  if (end < start) end = addDays(start, 6);
-  if (end > addDays(start, 31)) end = addDays(start, 31);
+  const span = Math.max(1, Math.round(limits.defaultDays)) - 1;
+  let end = ISO_DAY.test(end0) ? end0 : addDays(start, span);
+  if (end < start) end = addDays(start, span);
+  if (end > addDays(start, limits.maxDays)) end = addDays(start, limits.maxDays);
   return { start, end };
 }
 
 /** The wider search used when the window asked for has nothing free. */
-export function nearestSlotWindow(today: string): { start: string; end: string } {
-  return { start: today, end: addDays(today, NEAREST_SLOT_SEARCH_DAYS) };
+export function nearestSlotWindow(today: string, days: number = slotNearestSearchDays()): { start: string; end: string } {
+  return { start: today, end: addDays(today, days) };
 }
 
-/** Booking notes with the appointment address on its own line, so the team sees where to go. */
-export function bookingNotes(notes: unknown, address: unknown): string | undefined {
+/** Booking notes with the address and phone on their own lines, so the team sees where to go and who to call. */
+export function bookingNotes(notes: unknown, address: unknown, phone?: unknown): string | undefined {
   const n = String(notes ?? "").trim();
   const a = String(address ?? "").trim();
-  const out = [a ? `Address: ${a}` : "", n].filter(Boolean).join("\n");
+  const p = String(phone ?? "").trim();
+  const out = [a ? `Address: ${a}` : "", p ? `Phone: ${p}` : "", n].filter(Boolean).join("\n");
   return out || undefined;
+}
+
+
+/**
+ * The caller's number in international form for Cal.com, or nothing when it can't be written
+ * reliably. Cal.com validates it strictly (it feeds SMS reminders) and rejects the whole booking
+ * for a bad one, so a number that isn't clearly complete is left off — the booking notes still
+ * carry it as the caller said it.
+ *
+ * "+44 7700 900123" / "0044…" are kept; a national number with a leading 0 gets the agent's
+ * calling code (or the deployment default). Bare digits with no leading 0 or + ("9964919000") could be any country, so they
+ * are not guessed.
+ */
+export function bookingPhone(raw: unknown, countryCode?: unknown): string | undefined {
+  const s = String(raw ?? "").trim().replace(/[\s().-]/g, "");
+  if (!s || /[a-z]/i.test(s)) return undefined;
+  let e164 = "";
+  if (s.startsWith("+")) e164 = `+${s.slice(1).replace(/\D/g, "")}`;
+  else if (s.startsWith("00")) e164 = `+${s.slice(2).replace(/\D/g, "")}`;
+  else if (s.startsWith("0")) {
+    const cc = String(countryCode ?? "").replace(/\D/g, "") || defaultPhoneCountryCode();
+    e164 = `+${cc}${s.slice(1).replace(/\D/g, "")}`;
+  } else return undefined;
+  return /^\+[1-9]\d{7,14}$/.test(e164) ? e164 : undefined;
+}
+
+/** Cal.com refused the booking because of a phone field (attendee phone or SMS reminder number). */
+export function isCalcomPhoneRejection(message: string): boolean {
+  return /smsReminderNumber|attendeePhoneNumber|phoneNumber|invalid_number/i.test(message);
 }

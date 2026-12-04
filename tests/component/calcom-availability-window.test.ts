@@ -43,3 +43,41 @@ describe("booking notes", () => {
     expect(bookingNotes("Job", undefined)).toBe("Job");
   });
 });
+
+import { bookingPhone, isCalcomPhoneRejection } from "@/lib/voice/graph/calcom-tools.shared";
+import { parseEquationGroup, evaluateEquationGroup } from "@/lib/voice/graph/equations.shared";
+
+describe("the phone sent to Cal.com", () => {
+  it("is sent in full international form when it can be", () => {
+    expect(bookingPhone("+44 7700 900123")).toBe("+447700900123");
+    expect(bookingPhone("0044 7700 900123")).toBe("+447700900123");
+    expect(bookingPhone("07700 900123")).toBe("+447700900123");
+    expect(bookingPhone("09964 919000", "91")).toBe("+919964919000");
+  });
+
+  it("is left off when it could be any country, or isn't a number — Cal.com would reject the booking", () => {
+    expect(bookingPhone("9964919000")).toBeUndefined();
+    expect(bookingPhone("call me")).toBeUndefined();
+    expect(bookingPhone("+12")).toBeUndefined();
+    expect(bookingPhone("")).toBeUndefined();
+  });
+
+  it("recognises Cal.com refusing a booking over the phone field", () => {
+    expect(isCalcomPhoneRejection('Cal.com /bookings 400: {"message":"responses - {smsReminderNumber}invalid_number, "}')).toBe(true);
+    expect(isCalcomPhoneRejection("Cal.com /bookings 400: start time is not available")).toBe(false);
+  });
+
+  it("keeps the number in the booking notes either way", () => {
+    expect(bookingNotes("Repairs", "12 High St, LS6 2AB", "9964919000")).toBe("Address: 12 High St, LS6 2AB\nPhone: 9964919000\nRepairs");
+  });
+});
+
+describe("routing after a booking", () => {
+  it('reads {{booking_id}} == "" as "not set", so a failed booking goes to the call back', () => {
+    const notSet = parseEquationGroup({ prompt: '{{booking_id}} == ""' });
+    expect(notSet?.equations[0]?.operator).toBe("not_exists");
+    expect(evaluateEquationGroup(notSet, {})).toBe(true);
+    expect(evaluateEquationGroup(notSet, { booking_id: "bk_1" })).toBe(false);
+    expect(parseEquationGroup({ prompt: '{{booking_id}} != ""' })?.equations[0]?.operator).toBe("exists");
+  });
+});

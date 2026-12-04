@@ -56,3 +56,25 @@ export const createSalesLead = createServerFn({ method: "POST" })
     const { createSalesLeadCore } = await import("./sales-intake.server");
     return createSalesLeadCore(supabase, workspaceId, userId, draft, data.allowDuplicate);
   });
+
+export const saveSalesIntakeLists = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) =>
+    z
+      .object({
+        industries: z.array(z.string().max(120)).max(300),
+        leadSources: z.array(z.string().max(120)).max(300),
+        teamSizes: z.array(z.string().max(60)).max(50),
+        needs: z.array(z.string().max(120)).max(300),
+        integrationKinds: z
+          .array(z.object({ kind: z.string().max(120), tools: z.array(z.string().max(120)).max(100) }))
+          .max(100),
+      })
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    const { workspaceId, userId } = context;
+    if (!workspaceId) throw new Error("No active workspace");
+    const { saveSalesIntakeListsCore } = await import("./sales-intake.server");
+    return saveSalesIntakeListsCore(workspaceId, userId, data);
+  });

@@ -12,7 +12,15 @@
 
 import { executeToolCall, findRegisteredTool } from "../../runtime/tool-executor";
 import { createBooking, getAvailableSlots } from "../../calendar/calcom.server";
-import { availabilityWindow, bookingNotes, NEAREST_SLOT_SEARCH_DAYS, nearestSlotWindow, todayInTimezone } from "./calcom-tools.shared";
+import { defaultTimezone as deploymentTimezone } from "../engine-config.shared";
+import {
+  availabilityWindow,
+  bookingNotes,
+  bookingPhone,
+  isCalcomPhoneRejection,
+  nearestSlotWindow,
+  todayInTimezone,
+} from "./calcom-tools.shared";
 import type { RetellTool } from "../../runtime/schema";
 import type { ToolInvocation, ToolOutcome, VariableValue, VmHooks } from "./types";
 
@@ -282,7 +290,7 @@ async function tryNativeCalcom(
   if (!isAvailability && !isBook) return null;
 
   const record = isRecord(args) ? args : {};
-  const fallbackTz = String(defaultTimezone ?? "").trim() || "Europe/London";
+  const fallbackTz = String(defaultTimezone ?? "").trim() || deploymentTimezone();
   const timezone = String(record.timezone ?? tool.timezone ?? fallbackTz).trim() || fallbackTz;
 
   try {
@@ -305,7 +313,7 @@ async function tryNativeCalcom(
       const times = slots.slice(0, 8).map((s) => s.time);
       const summary =
         times.length === 0
-          ? `No free times in the next ${NEAREST_SLOT_SEARCH_DAYS} days.`
+          ? `No free times between ${asked.start} and ${nearestSlotWindow(today).end}.`
           : widened
             ? `Nothing free between ${asked.start} and ${asked.end}. The nearest free times: ${times.join(", ")}`
             : `Available times: ${times.join(", ")}`;
@@ -326,15 +334,25 @@ async function tryNativeCalcom(
         }),
       };
     }
-    const booked = await createBooking(apiKey, {
+    const spokenPhone = String(record.phone ?? "").trim();
+    const booking = {
       eventTypeId,
       start,
       name: attendeeName,
       email,
-      phone: String(record.phone ?? "").trim() || undefined,
+      phone: bookingPhone(spokenPhone, tool.phone_country_code),
       timeZone: timezone,
-      notes: bookingNotes(record.notes, record.address),
-    });
+      notes: bookingNotes(record.notes, record.address, spokenPhone),
+    };
+    let booked;
+    try {
+      booked = await createBooking(apiKey, booking);
+    } catch (err) {
+      // Cal.com rejects the whole booking over a phone it can't validate (SMS reminders). The
+      // number is in the notes, so book without it rather than lose the visit.
+      if (!booking.phone || !isCalcomPhoneRejection(errMessage(err))) throw err;
+      booked = await createBooking(apiKey, { ...booking, phone: undefined });
+    }
     return {
       ok: true,
       output: JSON.stringify({

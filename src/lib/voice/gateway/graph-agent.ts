@@ -224,6 +224,7 @@ export async function buildGraphRuntime(
       builderNodes,
       booking: settings.booking,
       workspace: workspaceCal,
+      phoneCountryCode: typeof settings.phoneCountryCode === "string" ? settings.phoneCountryCode : null,
     });
     const ready = withCal.filter((t) => typeof t.cal_api_key === "string" && t.cal_api_key).length;
     if (ready < calcomPresetNodes(flow.nodes).length) {

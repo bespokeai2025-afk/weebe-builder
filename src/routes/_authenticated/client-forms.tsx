@@ -313,7 +313,7 @@ function ClientFormsPage() {
               <EmptyState
                 icon={FileText}
                 title="No forms yet"
-                body="Start from a ready-made web form, such as trades client onboarding, or upload a fillable PDF; its fields are read automatically."
+                body="Start from a ready-made web form, or upload a fillable PDF; its fields are read automatically."
                 action={
                   <div className="flex gap-2">
                     <button className={btnPrimary} onClick={() => setWebFormOpen(true)}><MonitorSmartphone className="h-3.5 w-3.5" /> New web form</button>

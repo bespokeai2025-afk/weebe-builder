@@ -180,7 +180,15 @@ function promptToClause(part: string): EquationClause | null {
   );
   if (!cmp) return null;
   const op = normalizeEquationOperator(cmp[2]);
-  return { left: wrapVar(cmp[1]!), operator: op, right: stripQuotes(cmp[3]!) };
+  const right = stripQuotes(cmp[3]!);
+  // `{{x}} == ""` / `{{x}} != ""` compare with nothing: they mean "not set" / "set", which is how
+  // serializeClausePrompt writes not_exists. Read back as that, not as an equality with a blank
+  // right side (which validation rejects as a missing value).
+  if (!right && /^["']{2}$/.test(cmp[3]!.trim())) {
+    if (op === "==") return { left: wrapVar(cmp[1]!), operator: "not_exists", right: "" };
+    if (op === "!=") return { left: wrapVar(cmp[1]!), operator: "exists", right: "" };
+  }
+  return { left: wrapVar(cmp[1]!), operator: op, right };
 }
 
 export function serializeEquationPrompt(group: EquationGroup | null | undefined): string {

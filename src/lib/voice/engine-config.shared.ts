@@ -31,6 +31,12 @@ export const ENGINE_CONFIG_ENV = {
   shutdownFinalizeMs: "WEBEE_VOICE_SHUTDOWN_FINALIZE_MS",
   platformDrainSeconds: "RAILWAY_DEPLOYMENT_DRAINING_SECONDS",
   staleCallSweepIntervalMs: "WEBEE_STALE_CALL_SWEEP_INTERVAL_MS",
+  staleCallAfterMs: "WEBEE_STALE_CALL_AFTER_MS",
+  defaultPhoneCountryCode: "WEBEE_DEFAULT_PHONE_COUNTRY_CODE",
+  defaultTimezone: "WEBEE_DEFAULT_TIMEZONE",
+  slotSearchDefaultDays: "WEBEE_CALENDAR_SEARCH_DEFAULT_DAYS",
+  slotSearchMaxDays: "WEBEE_CALENDAR_SEARCH_MAX_DAYS",
+  slotNearestSearchDays: "WEBEE_CALENDAR_NEAREST_SEARCH_DAYS",
 } as const;
 
 /**
@@ -165,4 +171,52 @@ export function voiceShutdownDrainMs(): number {
 /** How often the server closes off calls left "in progress" by a process that died. */
 export function staleCallSweepIntervalMs(): number {
   return envNumber(ENGINE_CONFIG_ENV.staleCallSweepIntervalMs, 5 * 60_000);
+}
+
+/**
+ * Calling code (digits) for turning a national number ("07700 900123") into international form
+ * when the agent has none set. The builder's own default is UK (44); set this per deployment.
+ */
+export function defaultPhoneCountryCode(): string {
+  const raw = typeof process !== "undefined" ? process.env?.[ENGINE_CONFIG_ENV.defaultPhoneCountryCode] : undefined;
+  const digits = String(raw ?? "").replace(/\D/g, "");
+  return digits || "44";
+}
+
+/** Diary checks: days searched when the caller names a start day but no end. */
+export function slotSearchDefaultDays(): number {
+  return envNumber(ENGINE_CONFIG_ENV.slotSearchDefaultDays, 7);
+}
+
+/** Diary checks: the longest span one search may cover. */
+export function slotSearchMaxDays(): number {
+  return envNumber(ENGINE_CONFIG_ENV.slotSearchMaxDays, 31);
+}
+
+/** Diary checks: how far ahead to look for the nearest free times when the day asked for is full. */
+export function slotNearestSearchDays(): number {
+  return envNumber(ENGINE_CONFIG_ENV.slotNearestSearchDays, 14);
+}
+
+/**
+ * Timezone used when neither the agent nor the call gives one (IANA name). UK by default, as the
+ * builder's own default; set this per deployment.
+ */
+export function defaultTimezone(): string {
+  const raw = typeof process !== "undefined" ? process.env?.[ENGINE_CONFIG_ENV.defaultTimezone] : undefined;
+  const tz = String(raw ?? "").trim();
+  if (tz) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: tz });
+      return tz;
+    } catch {
+      /* not an IANA name — use the default */
+    }
+  }
+  return "Europe/London";
+}
+
+/** A call "in progress" with no update for this long, and not live on this server, is closed off. */
+export function staleCallAfterMs(): number {
+  return envNumber(ENGINE_CONFIG_ENV.staleCallAfterMs, 10 * 60_000);
 }

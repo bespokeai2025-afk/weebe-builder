@@ -1,105 +1,53 @@
 /**
  * The details a salesperson records when adding a potential client by hand.
  *
- * Every list here is a starting point, not a limit: the Add Lead form lets people type a new
- * industry, source, agent, integration kind, tool or need, and anything used on a lead in the
- * workspace is offered again next time (see `mergeOptions`). The details live on the lead under
+ * The dropdown lists belong to the workspace (`SalesIntakeLists`, edited from the form), and the
+ * form also lets people type a new industry, source, agent, integration kind, tool or need —
+ * anything used on a lead is offered again next time (see `mergeOptions`). The details live on the lead under
  * `meta.sales_intake`; the parts with a natural column also go there (industry → business_type,
  * source → source_detail, area → business_address, next step → next_step).
  */
 
-export const INDUSTRIES = [
-  "Building & construction",
-  "Electrical",
-  "Plumbing & heating",
-  "Roofing",
-  "Carpentry & joinery",
-  "Painting & decorating",
-  "Plastering & rendering",
-  "Flooring & tiling",
-  "Kitchens & bathrooms",
-  "Windows, doors & glazing",
-  "Landscaping & gardening",
-  "Driveways & groundworks",
-  "HVAC & refrigeration",
-  "Renewables (solar, heat pumps, EV)",
-  "Security, CCTV & fire",
-  "Cleaning",
-  "Pest control",
-  "Locksmiths",
-  "Handyman & property maintenance",
-  "Removals & storage",
-  "Waste & skip hire",
-  "Surveying & architecture",
-  "Estate agency & property",
-  "Automotive",
-  "Hospitality",
-  "Healthcare",
-  "Beauty & wellness",
-  "Legal",
-  "Finance & insurance",
-  "Retail & e-commerce",
-  "Recruitment",
-  "Education & training",
-  "Professional services",
-];
+/**
+ * A workspace's own dropdown lists, kept in `workspace_settings.sales_intake_options`. Nothing
+ * industry-specific ships in code: a workspace starts empty and builds its lists here, and anything
+ * typed on a lead is offered again (see `buildSalesIntakeOptions`).
+ */
+export interface SalesIntakeLists {
+  industries: string[];
+  leadSources: string[];
+  teamSizes: string[];
+  needs: string[];
+  integrationKinds: IntegrationNeed[];
+}
 
-export const LEAD_SOURCES = [
-  "Referral",
-  "Cold call",
-  "Door knock / site visit",
-  "Trade show / event",
-  "Networking",
-  "LinkedIn",
-  "Facebook / Instagram",
-  "Google search",
-  "Website enquiry",
-  "Partner / reseller",
-  "Existing client",
-];
+export const EMPTY_SALES_INTAKE_LISTS: SalesIntakeLists = {
+  industries: [],
+  leadSources: [],
+  teamSizes: [],
+  needs: [],
+  integrationKinds: [],
+};
 
-export const TEAM_SIZES = ["Just me", "2 – 5", "6 – 15", "16 – 50", "Over 50"];
-
-/** What the client wants from us — the reason they would buy, beyond any one integration. */
-export const CLIENT_NEEDS = [
-  "Answer inbound calls 24/7",
-  "Missed-call text back",
-  "Book appointments / site visits",
-  "Qualify enquiries before call-back",
-  "Follow up quotes",
-  "Outbound calling campaigns",
-  "WhatsApp replies",
-  "Email campaigns",
-  "Website chat",
-  "Collect reviews",
-  "Payment reminders",
-  "Call recordings & reporting",
-  "Generate new leads",
-];
-
-/** The kinds of system a client may need us to connect to, each with the common tools. */
-export const INTEGRATION_KINDS: Array<{ kind: string; tools: string[] }> = [
-  { kind: "Calendar", tools: ["Google Calendar", "Outlook / Microsoft 365", "Cal.com", "Calendly", "Apple Calendar"] },
-  {
-    kind: "CRM",
-    tools: ["HubSpot", "Salesforce", "Microsoft Dynamics 365", "Pipedrive", "Zoho CRM", "GoHighLevel", "Monday.com", "None yet — needs one"],
-  },
-  {
-    kind: "Job management",
-    tools: ["Tradify", "ServiceM8", "Jobber", "Fergus", "simPRO", "Commusoft", "Powered Now", "YourTradebase"],
-  },
-  { kind: "Accounting & invoicing", tools: ["Xero", "QuickBooks", "Sage", "FreeAgent"] },
-  { kind: "Messaging", tools: ["WhatsApp Business", "SMS", "Facebook Messenger", "Instagram DMs"] },
-  { kind: "Email", tools: ["Gmail / Google Workspace", "Outlook / Microsoft 365"] },
-  { kind: "Phone system", tools: ["Mobile only", "Landline", "RingCentral", "8x8", "Aircall", "Divert to our number"] },
-  {
-    kind: "Lead platforms",
-    tools: ["Checkatrade", "MyBuilder", "Rated People", "Bark", "TrustATrader", "Google Local Services"],
-  },
-  { kind: "Website & forms", tools: ["WordPress", "Wix", "Squarespace", "Website contact form"] },
-  { kind: "Payments", tools: ["Stripe", "GoCardless", "SumUp", "Square"] },
-  { kind: "Automation", tools: ["Zapier", "Make", "n8n"] },
-];
+/** Read stored lists, tolerating anything missing or malformed. */
+export function readSalesIntakeLists(raw: unknown): SalesIntakeLists {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const strs = (v: unknown) => (Array.isArray(v) ? cleanList(v.filter((x): x is string => typeof x === "string")) : []);
+  const kinds = Array.isArray(r.integrationKinds)
+    ? cleanIntegrations(
+        r.integrationKinds
+          .filter((k): k is Record<string, unknown> => !!k && typeof k === "object")
+          .map((k) => ({ kind: typeof k.kind === "string" ? k.kind : "", tools: strs(k.tools) })),
+      )
+    : [];
+  return {
+    industries: strs(r.industries),
+    leadSources: strs(r.leadSources),
+    teamSizes: strs(r.teamSizes),
+    needs: strs(r.needs),
+    integrationKinds: kinds,
+  };
+}
 
 /** Stages a hand-added lead can start in — the early, working stages, not closed ones. */
 export const STARTING_STAGES = ["lead", "qualified", "contact_made", "second_call", "bookings", "follow_up"] as const;
@@ -270,9 +218,9 @@ export function mergeOptions(defaults: string[], used: Array<string | null | und
   return [...base, ...extra.sort((a, b) => a.localeCompare(b))];
 }
 
-/** Integration kinds with their tools: defaults plus every kind and tool used in the workspace. */
-export function mergeIntegrationKinds(used: IntegrationNeed[]): IntegrationNeed[] {
-  const merged = INTEGRATION_KINDS.map((k) => ({ kind: k.kind, tools: [...k.tools] }));
+/** Integration kinds with their tools: the workspace's list plus every kind and tool used on its leads. */
+export function mergeIntegrationKinds(base: IntegrationNeed[], used: IntegrationNeed[]): IntegrationNeed[] {
+  const merged = cleanIntegrations(base).map((k) => ({ kind: k.kind, tools: [...k.tools] }));
   for (const u of cleanIntegrations(used)) {
     const hit = merged.find((m) => m.kind.toLowerCase() === u.kind.toLowerCase());
     if (hit) hit.tools = mergeOptions(hit.tools, u.tools);
@@ -290,13 +238,16 @@ export interface SalesIntakeOptions {
   salesAgents: SalesAgentRef[];
   /** The signed-in user, pre-filled as the sales agent. */
   me: SalesAgentRef | null;
+  /** The workspace's own lists as stored (for editing). */
+  lists: SalesIntakeLists;
 }
 
-/** Build the option lists from what the workspace's earlier leads used. */
+/** The workspace's lists, then whatever its earlier leads used that the lists don't have. */
 export function buildSalesIntakeOptions(
   usedIntakes: SalesIntake[],
   members: SalesAgentRef[],
   me: SalesAgentRef | null,
+  lists: SalesIntakeLists = EMPTY_SALES_INTAKE_LISTS,
 ): SalesIntakeOptions {
   const agents: SalesAgentRef[] = [];
   const seen = new Set<string>();
@@ -315,11 +266,12 @@ export function buildSalesIntakeOptions(
   for (const i of usedIntakes) addAgent(i.salesAgent);
 
   return {
-    industries: mergeOptions(INDUSTRIES, usedIntakes.map((i) => i.industry)),
-    leadSources: mergeOptions(LEAD_SOURCES, usedIntakes.map((i) => i.leadSource)),
-    teamSizes: mergeOptions(TEAM_SIZES, usedIntakes.map((i) => i.teamSize)),
-    needs: mergeOptions(CLIENT_NEEDS, usedIntakes.flatMap((i) => i.needs)),
-    integrationKinds: mergeIntegrationKinds(usedIntakes.flatMap((i) => i.integrations)),
+    industries: mergeOptions(lists.industries, usedIntakes.map((i) => i.industry)),
+    leadSources: mergeOptions(lists.leadSources, usedIntakes.map((i) => i.leadSource)),
+    teamSizes: mergeOptions(lists.teamSizes, usedIntakes.map((i) => i.teamSize)),
+    needs: mergeOptions(lists.needs, usedIntakes.flatMap((i) => i.needs)),
+    integrationKinds: mergeIntegrationKinds(lists.integrationKinds, usedIntakes.flatMap((i) => i.integrations)),
+    lists,
     salesAgents: agents,
     me,
   };
