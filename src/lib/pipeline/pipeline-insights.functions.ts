@@ -7,7 +7,6 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
-import { loadPipelineLeads } from "./pipeline.functions";
 import { computePipelineConversion, type PipelineConversion, type StageVisit } from "./pipeline-conversion.shared";
 import { effectiveStage, stageLabel } from "./pipeline-stages.shared";
 
@@ -49,6 +48,7 @@ export const getPipelineConversion = createServerFn({ method: "POST" })
   )
   .handler(async ({ context, data }): Promise<PipelineConversion & { days: number | null }> => {
     const { supabase, workspaceId } = context;
+    const { loadPipelineLeads } = await import("./pipeline-leads.server");
     const all = await loadPipelineLeads(context);
     const since = data.days ? Date.now() - data.days * 86_400_000 : null;
     // A cohort: leads created in the period, followed wherever they are now.
