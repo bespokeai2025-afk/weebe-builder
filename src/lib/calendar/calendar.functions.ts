@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { listCalendars, listEventTypes } from "./calcom.server";
+import { getCalcomUserTimezone, listCalendars, listEventTypes } from "./calcom.server";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]: JsonValue };
 
@@ -133,6 +133,7 @@ export const syncCalcomConnections = createServerFn({ method: "POST" })
     if (calendars.length > 0) {
       const rows = calendars.map((c) => ({
         user_id: context.userId,
+        workspace_id: workspaceId,
         provider: c.integration?.includes("office365") ? "outlook" : "google",
         calcom_credential_id: c.credentialId ?? null,
         external_id: c.externalId,
@@ -150,6 +151,7 @@ export const syncCalcomConnections = createServerFn({ method: "POST" })
     if (eventTypes.length > 0) {
       const rows = eventTypes.map((e) => ({
         user_id: context.userId,
+        workspace_id: workspaceId,
         calcom_event_type_id: e.id,
         title: e.title,
         slug: e.slug ?? null,
@@ -167,11 +169,18 @@ export const syncCalcomConnections = createServerFn({ method: "POST" })
     const settingsPatch: Record<string, unknown> = { last_synced_at: now };
     const { data: existing } = await supabase
       .from("workspace_settings")
-      .select("default_event_type_id")
+      .select("default_event_type_id, timezone")
       .eq("workspace_id", workspaceId)
       .maybeSingle();
     if (!existing?.default_event_type_id && eventTypes.length > 0) {
       settingsPatch.default_event_type_id = eventTypes[0].id;
+    }
+    // Still on the default: use the Cal.com account's own timezone, so offered times are the ones
+    // the calendar means (a UK calendar read as UTC is an hour out all summer).
+    const tz = String((existing as { timezone?: string | null } | null)?.timezone ?? "").trim();
+    if (!tz || tz === "UTC") {
+      const calTz = await getCalcomUserTimezone(apiKey);
+      if (calTz) settingsPatch.timezone = calTz;
     }
     await supabase
       .from("workspace_settings")

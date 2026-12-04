@@ -1,20 +1,34 @@
 /**
  * Client Forms — shapes and rules shared by the server, the admin page and the public form page.
  *
- * A form template is an uploaded fillable PDF. Its fields are read from the PDF itself (whatever
- * the author named them), so nothing here knows about any particular form: labels come from the
- * PDF's own tooltip or the field name, and can be renamed per template.
+ * A form template is either an uploaded fillable PDF — its fields read from the PDF itself, so
+ * nothing here knows about any particular form — or a web form, whose fields are defined here
+ * (from a preset) and which has no PDF behind it.
  */
 
-export type FormFieldType = "text" | "checkbox" | "select" | "radio";
+/** "pdf": fields read from an uploaded PDF. "web": an online form defined in the app. */
+export type FormTemplateSource = "pdf" | "web";
+
+/** The PDF field types, plus the inputs only a web form has. */
+export type FormFieldType = "text" | "checkbox" | "select" | "radio" | "email" | "tel" | "date" | "multiselect";
+
+/** Lead columns a web form answer can fill when a submission is added to the pipeline. */
+export type LeadField = "full_name" | "email" | "phone" | "company_name";
 
 export interface FormField {
-  /** The PDF field's own name — the key answers are stored and written back under. */
+  /** The PDF field's own name (or the web field's key) — the key answers are stored under. */
   name: string;
   label: string;
   type: FormFieldType;
-  /** 0-based page the field sits on. */
+  /** 0-based page the field sits on (web forms: its section's index). */
   page: number;
+  /** Web forms: the heading of the group this field sits in. */
+  section?: string;
+  /** Web forms: a line of guidance under the label. */
+  help?: string;
+  placeholder?: string;
+  /** Web forms: the lead column this answer fills when the submission goes to the pipeline. */
+  leadField?: LeadField;
   multiline?: boolean;
   maxLength?: number;
   options?: string[];
@@ -25,6 +39,20 @@ export interface FormField {
 }
 
 export type FormValues = Record<string, string | boolean>;
+
+export interface FormTemplateSettings {
+  /** Each submission creates (or updates) a lead in the sales pipeline. */
+  addToPipeline?: boolean;
+  /** The pipeline column new leads start in. */
+  pipelineStage?: string;
+}
+
+/** A multi-select answer is stored as one string, one choice per line. */
+export const MULTI_SEPARATOR = "\n";
+
+export function splitMulti(value: string | boolean | undefined): string[] {
+  return typeof value === "string" ? value.split(MULTI_SEPARATOR).map((v) => v.trim()).filter(Boolean) : [];
+}
 
 export const FORM_CATEGORIES = [
   { id: "onboarding", label: "Onboarding" },
@@ -85,6 +113,14 @@ export function cleanFormValues(fields: FormField[], raw: Record<string, unknown
       out[f.name] = v === true || v === "true" || v === "on" || v === "yes";
       continue;
     }
+    if (f.type === "multiselect") {
+      const chosen = (Array.isArray(v) ? v.map(String) : splitMulti(String(v)))
+        .map((o) => o.trim())
+        .filter((o) => !f.options?.length || f.options.includes(o));
+      const unique = [...new Set(chosen)];
+      if (unique.length) out[f.name] = unique.join(MULTI_SEPARATOR);
+      continue;
+    }
     const s = String(v).replace(/\r\n/g, "\n").slice(0, f.maxLength || MAX_ANSWER_CHARS);
     const t = f.multiline ? s.replace(/\s+$/, "") : s.trim();
     if (!t) continue;
@@ -100,6 +136,40 @@ export function missingRequiredFields(fields: FormField[], values: FormValues): 
     .filter((f) => f.required && !f.hidden)
     .filter((f) => (f.type === "checkbox" ? values[f.name] !== true : !String(values[f.name] ?? "").trim()))
     .map((f) => f.label);
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Labels of answers in the wrong shape: an email, phone number or date that cannot be one. */
+export function invalidFields(fields: FormField[], values: FormValues): string[] {
+  const bad: string[] = [];
+  for (const f of fields) {
+    const v = values[f.name];
+    if (typeof v !== "string" || !v) continue;
+    if (f.type === "email" && !EMAIL.test(v)) bad.push(f.label);
+    else if (f.type === "tel") {
+      const digits = v.replace(/\D/g, "");
+      if (digits.length < 7 || digits.length > 15 || /[^\d\s()+\-.]/.test(v)) bad.push(f.label);
+    } else if (f.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(v)) bad.push(f.label);
+  }
+  return bad;
+}
+
+/** A readable copy of the answers ("Label: answer"), in form order — for notes and emails. */
+export function answersAsText(fields: FormField[], values: FormValues): string {
+  const lines: string[] = [];
+  let section = "";
+  for (const f of fields) {
+    const v = values[f.name];
+    if (v === undefined || v === "" || v === false) continue;
+    if (f.section && f.section !== section) {
+      section = f.section;
+      lines.push("", `${section}`);
+    }
+    const answer = v === true ? "Yes" : f.type === "multiselect" ? splitMulti(v).join(", ") : String(v);
+    lines.push(`${f.label}: ${answer}`);
+  }
+  return lines.join("\n").trim();
 }
 
 /** Apply per-field edits (label, required, hidden) by name; unknown names are ignored. */

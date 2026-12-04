@@ -12,59 +12,17 @@ import {
   resolveWbahBookingFields,
 } from "@/lib/dashboard/wbah-booking-meta";
 import { getWbahCallsAggregate } from "@/lib/integrations/webespokeEnterprise/wbah-leads.server";
-import { belongsOnSalesPipeline, readListingStage } from "@/lib/whatsapp/campaign-leads.shared";
+import { belongsOnSalesPipeline } from "@/lib/whatsapp/campaign-leads.shared";
 
-export type PipelineStage =
-  | "lead"
-  | "qualified"
-  | "contact_made"
-  | "second_call"
-  | "bookings"
-  | "sale_done"
-  | "documentation"
-  | "follow_up"
-  | "dont_call";
+import {
+  PIPELINE_STAGES,
+  STAGE_TO_STATUS,
+  STATUS_TO_STAGE,
+  effectiveStage,
+  type PipelineStage,
+} from "./pipeline-stages.shared";
 
-export const PIPELINE_STAGES: {
-  id: PipelineStage;
-  label: string;
-  color: string;
-}[] = [
-  { id: "lead",          label: "Leads",        color: "bg-blue-500" },
-  { id: "qualified",     label: "Qualified",     color: "bg-violet-500" },
-  { id: "contact_made",  label: "Contact Made",  color: "bg-orange-500" },
-  { id: "second_call",   label: "Second Call",   color: "bg-yellow-500" },
-  { id: "bookings",      label: "Bookings",      color: "bg-sky-500" },
-  { id: "sale_done",     label: "Sale Done",     color: "bg-green-500" },
-  { id: "documentation", label: "Documents",     color: "bg-teal-500" },
-  { id: "follow_up",     label: "Follow Up",     color: "bg-indigo-500" },
-  { id: "dont_call",     label: "Don't Call",    color: "bg-red-500" },
-];
-
-// All real lead_status enum values → pipeline stage
-export const STATUS_TO_STAGE: Record<string, PipelineStage> = {
-  need_to_call:  "lead",
-  calling:       "lead",
-  interested:    "lead",
-  not_connected: "lead",
-  qualified:     "qualified",
-  completed:     "sale_done",
-  not_interested:"dont_call",
-  do_not_call:   "dont_call",
-};
-
-// Pipeline stage → lead status written back to DB
-export const STAGE_TO_STATUS: Record<PipelineStage, string> = {
-  lead:          "need_to_call",
-  qualified:     "qualified",
-  contact_made:  "calling",
-  second_call:   "interested",
-  bookings:      "interested",
-  sale_done:     "completed",
-  documentation: "qualified",
-  follow_up:     "interested",
-  dont_call:     "do_not_call",
-};
+export { PIPELINE_STAGES, STAGE_TO_STATUS, STATUS_TO_STAGE, type PipelineStage };
 
 export type PipelineLead = {
   id: string;
@@ -114,15 +72,11 @@ function mapLead(
   const ps = hasPipelineStage
     ? (lead.pipeline_stage as PipelineStage | null)
     : null;
-  const listing = readListingStage(
-    (lead.meta as Record<string, unknown> | null) ?? null,
-    ps,
-  );
-  const effective = (
-    listing === "converted"
-      ? "sale_done"
-      : (ps ?? STATUS_TO_STAGE[lead.status as string] ?? "lead")
-  ) as PipelineStage;
+  const effective = effectiveStage({
+    pipeline_stage: ps,
+    status: (lead.status as string | null) ?? null,
+    listing_stage: ((lead.meta as Record<string, unknown> | null)?.listing_stage as string | undefined) ?? null,
+  });
   const rawPhone = (lead.phone as string | null) ?? null;
   const normPhone = rawPhone ? normalizePhone(rawPhone) : null;
   return {
@@ -414,7 +368,14 @@ async function getWbahLeadDetail(leadId: string, phone: string | null, workspace
 
 export const getPipelineLeads = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<PipelineLead[]> => {
+  .handler(async ({ context }): Promise<PipelineLead[]> => loadPipelineLeads(context));
+
+/** The leads the board shows this user (same workspace rules and assignment limits). */
+export async function loadPipelineLeads(context: {
+  supabase: unknown;
+  workspaceId: string | null | undefined;
+  userId: string;
+}): Promise<PipelineLead[]> {
     const { supabase, workspaceId, userId } = context;
     if (!workspaceId) return [];
     const sb = supabase as any;
@@ -465,7 +426,7 @@ export const getPipelineLeads = createServerFn({ method: "GET" })
     return rows.map((l) =>
       mapLead(l, hasPipelineStage, bookedIds, notedIds, docsPhones),
     );
-  });
+}
 
 // ── Lead detail (call summary + booking) ─────────────────────────────────────
 export type LeadBooking = {

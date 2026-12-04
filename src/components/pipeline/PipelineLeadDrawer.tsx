@@ -69,6 +69,7 @@ import { ContactDocumentsPanel } from "@/components/contacts/ContactDocumentsPan
 import { CampaignPickerDialog } from "@/components/hexmail/CampaignPickerDialog";
 
 import { RelativeTime } from "@/components/ui/relative-time";
+import { LeadInteractionHistory } from "@/components/pipeline/LeadInteractionHistory";
 
 function fmtDatetime(iso: string) {
   return new Intl.DateTimeFormat("en-US", {
@@ -254,6 +255,7 @@ export function PipelineLeadDrawer({ lead, open, onOpenChange, onSaleAmountSaved
       setNoteText("");
       qc.invalidateQueries({ queryKey: ["entity-notes", "lead", lead.id] });
       qc.invalidateQueries({ queryKey: ["pipeline-leads"] });
+      qc.invalidateQueries({ queryKey: ["lead-interactions", lead.id] });
     } catch (e) {
       toast.error("Failed to save note", { description: (e as Error).message });
     } finally {
@@ -268,6 +270,7 @@ export function PipelineLeadDrawer({ lead, open, onOpenChange, onSaleAmountSaved
       await deleteFn({ data: { id } });
       qc.invalidateQueries({ queryKey: ["entity-notes", "lead", lead.id] });
       qc.invalidateQueries({ queryKey: ["pipeline-leads"] });
+      qc.invalidateQueries({ queryKey: ["lead-interactions", lead.id] });
     } catch (e) {
       toast.error("Failed to delete note", { description: (e as Error).message });
     } finally {
@@ -282,6 +285,7 @@ export function PipelineLeadDrawer({ lead, open, onOpenChange, onSaleAmountSaved
       await moveFn({ data: { leadId: lead.id, stage } });
       toast.success(`Moved to ${PIPELINE_STAGES.find((s) => s.id === stage)?.label ?? stage}`);
       qc.invalidateQueries({ queryKey: ["pipeline-leads"] });
+      qc.invalidateQueries({ queryKey: ["lead-interactions", lead.id] });
       if (stage === "sale_done") {
         setSaleAmtEditing(true);
         setSaleAmtInput(lead.sale_amount != null ? String(lead.sale_amount) : "");
@@ -305,6 +309,7 @@ export function PipelineLeadDrawer({ lead, open, onOpenChange, onSaleAmountSaved
     try {
       await saleAmtFn({ data: { leadId: lead.id, amount } });
       qc.invalidateQueries({ queryKey: ["pipeline-leads"] });
+      qc.invalidateQueries({ queryKey: ["lead-interactions", lead.id] });
       onSaleAmountSaved?.();
       toast.success(`Sale amount saved — $${amount.toLocaleString()}`);
       setSaleAmtEditing(false);
@@ -710,6 +715,14 @@ export function PipelineLeadDrawer({ lead, open, onOpenChange, onSaleAmountSaved
                 ))}
               </div>
             )}
+          </section>
+
+          <Separator className="bg-border dark:bg-white/[0.06]" />
+
+          {/* ── Interaction history ─────────────────────────────────────── */}
+          <section className="space-y-3">
+            <SectionLabel>Interaction history</SectionLabel>
+            <LeadInteractionHistory leadId={lead.id} phone={lead.phone} />
           </section>
 
           <Separator className="bg-border dark:bg-white/[0.06]" />

@@ -58,6 +58,7 @@ import {
   type PipelineStage,
 } from "@/lib/pipeline/pipeline.functions";
 import { PipelineLeadDrawer } from "@/components/pipeline/PipelineLeadDrawer";
+import { StageConversionPanel } from "@/components/pipeline/StageConversionPanel";
 import { CampaignPickerDialog } from "@/components/hexmail/CampaignPickerDialog";
 
 export const Route = createFileRoute("/_authenticated/pipeline")({
@@ -560,6 +561,20 @@ function PipelinePage() {
   const [campaignPickerLead, setCampaignPickerLead] = useState<PipelineLead | null>(null);
   const [campaignPickerOpen, setCampaignPickerOpen] = useState(false);
 
+  const [showConversion, setShowConversion] = useState(true);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("pipeline-show-conversion") === "0") setShowConversion(false);
+    } catch {}
+  }, []);
+  const toggleConversion = () =>
+    setShowConversion((v) => {
+      try {
+        localStorage.setItem("pipeline-show-conversion", v ? "0" : "1");
+      } catch {}
+      return !v;
+    });
+
   const [columnOrder, setColumnOrder] = useState<PipelineStage[]>(
     () => PIPELINE_STAGES.map((s) => s.id),
   );
@@ -619,6 +634,8 @@ function PipelinePage() {
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["pipeline-leads"] });
+      qc.invalidateQueries({ queryKey: ["pipeline-conversion"] });
+      qc.invalidateQueries({ queryKey: ["lead-interactions"] });
     },
   });
 
@@ -756,17 +773,34 @@ function PipelinePage() {
             </p>
           </div>
 
-          <Link to="/leads">
-            <button className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors">
-              <ExternalLink className="h-3 w-3" />
-              Manage Leads
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={toggleConversion}
+              aria-pressed={showConversion}
+              className={cn(
+                "text-xs flex items-center gap-1 transition-colors",
+                showConversion ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <TrendingUp className="h-3 w-3" />
+              {showConversion ? "Hide conversion" : "Show conversion"}
             </button>
-          </Link>
+            <Link to="/leads">
+              <button className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors">
+                <ExternalLink className="h-3 w-3" />
+                Manage Leads
+              </button>
+            </Link>
+          </div>
         </div>
       </div>
 
       {/* KPI strip — always visible, even while loading */}
       {!isLoading && !isError && <KpiStrip leads={leads} />}
+
+      {/* Conversion between stages */}
+      {!isLoading && !isError && showConversion && <StageConversionPanel />}
 
       {/* Board — scrolls horizontally; each column scrolls its own cards vertically so
           the horizontal scrollbar stays visible instead of being pushed below a tall column. */}

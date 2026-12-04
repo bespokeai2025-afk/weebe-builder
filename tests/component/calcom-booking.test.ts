@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultNodeData } from "@/lib/builder/node-registry";
 import type { FlowNode } from "@/lib/builder/types";
 import { loadFlowFromAgent } from "@/lib/voice/graph/load";
-import { withCalcomTools } from "@/lib/voice/graph/calcom-tools.shared";
+import { CALCOM_TOOL_PARAMETERS, withCalcomTools } from "@/lib/voice/graph/calcom-tools.shared";
 import { createVmHooks } from "@/lib/voice/graph/tools";
 import {
   CALCOM_API_VERSIONS,
@@ -71,6 +71,14 @@ describe("Cal.com steps on a WEBEE Native call", () => {
     expect(calls[0]!.url.pathname).toBe("/v2/slots");
     expect(Object.fromEntries(calls[0]!.url.searchParams)).toMatchObject({ eventTypeId: "42", start: "2026-12-04", end: "2026-12-05", timeZone: "Europe/London" });
     expect(header(calls[0]!, "Authorization")).toBe("Bearer cal_live_node");
+  });
+
+  it("tell the call engine what to collect — with no argument list, booking always failed", () => {
+    const loaded = bookingAgent({ toolApiKey: "cal_live_node", toolEventTypeId: "42" });
+    const tools = withCalcomTools({ tools: loaded.flow.tools ?? [], flowNodes: loaded.flow.nodes, builderNodes: loaded.builderNodes });
+    const avail = tools.find((t) => t.tool_id === "check_availability") as { parameters?: { properties?: object; required?: string[] } };
+    expect(Object.keys(avail.parameters?.properties ?? {})).toEqual(["start_date", "end_date"]);
+    expect(CALCOM_TOOL_PARAMETERS.book_appointment_cal.required).toEqual(["start", "name", "email"]);
   });
 
   it("falls back to the agent's event type, then the workspace's Cal.com connection", () => {

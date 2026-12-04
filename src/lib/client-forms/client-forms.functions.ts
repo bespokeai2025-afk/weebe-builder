@@ -14,12 +14,15 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   applyFieldEdits,
   cleanFormValues,
+  invalidFields,
   linkIsOpen,
   MAX_SUBMISSIONS_PER_LINK,
   missingRequiredFields,
   type FormField,
+  type FormTemplateSettings,
   type FormValues,
 } from "./client-forms.shared";
+import { WEB_FORM_PRESETS } from "./web-form-presets.shared";
 import { fillPdfForm, looksLikePdf, readPdfFormFields } from "./pdf-form-fields.server";
 
 const BUCKET = "client-forms";
@@ -83,7 +86,8 @@ export const listClientFormTemplates = createServerFn({ method: "POST" })
     const workspaceId = requireWorkspaceId(context.workspaceId);
     const { data, error } = await db()
       .from("client_form_templates")
-      .select("id, name, category, description, file_name, page_count, fields, created_at, updated_at")
+      // "*": source / settings arrive with the web-forms migration; until then they are absent, not an error.
+      .select("*")
       .eq("workspace_id", workspaceId)
       .is("archived_at", null)
       .order("created_at", { ascending: false });
@@ -152,6 +156,58 @@ export const registerClientFormTemplate = createServerFn({ method: "POST" })
     return { template: row as Record<string, any> };
   });
 
+/** The ready-made web forms a workspace can start from. */
+export const listWebFormPresets = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async () => ({
+    presets: WEB_FORM_PRESETS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      description: p.description,
+      fieldCount: p.fields().length,
+    })),
+  }));
+
+/** A web form from a preset: no PDF, fields defined here, owned by the workspace from now on. */
+export const createWebFormTemplate = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input) =>
+    z.object({ presetId: z.string().min(1), name: z.string().trim().min(1).max(200).optional() }).parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    const workspaceId = requireWorkspaceId(context.workspaceId);
+    const preset = WEB_FORM_PRESETS.find((p) => p.id === data.presetId);
+    if (!preset) throw new Error("Unknown form.");
+    const fields = preset.fields();
+    const { data: row, error } = await db()
+      .from("client_form_templates")
+      .insert({
+        workspace_id: workspaceId,
+        name: data.name || preset.name,
+        category: preset.category,
+        description: preset.description,
+        source: "web",
+        settings: preset.settings,
+        pdf_path: null,
+        file_name: null,
+        page_count: new Set(fields.map((f) => f.page)).size,
+        fields,
+        created_by: context.userId,
+      })
+      .select("id, name")
+      .single();
+    if (error) {
+      if (/source|settings|pdf_path|schema cache|column/i.test(error.message)) {
+        throw new Error(
+          "Web forms need a database update first: run supabase/migrations/20261204000000_client_form_web_forms.sql in the Supabase SQL editor.",
+        );
+      }
+      throw new Error(error.message);
+    }
+    return { template: row as { id: string; name: string } };
+  });
+
 export const updateClientFormTemplate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input) =>
@@ -172,6 +228,12 @@ export const updateClientFormTemplate = createServerFn({ method: "POST" })
           )
           .max(2000)
           .optional(),
+        settings: z
+          .object({
+            addToPipeline: z.boolean().optional(),
+            pipelineStage: z.string().trim().max(40).optional(),
+          })
+          .optional(),
       })
       .parse(input),
   )
@@ -179,7 +241,7 @@ export const updateClientFormTemplate = createServerFn({ method: "POST" })
     const workspaceId = requireWorkspaceId(context.workspaceId);
     const { data: current, error: readErr } = await db()
       .from("client_form_templates")
-      .select("fields")
+      .select("*")
       .eq("id", data.id)
       .eq("workspace_id", workspaceId)
       .single();
@@ -189,6 +251,11 @@ export const updateClientFormTemplate = createServerFn({ method: "POST" })
     if (data.category !== undefined) patch.category = data.category;
     if (data.description !== undefined) patch.description = data.description || null;
     if (data.fieldEdits?.length) patch.fields = applyFieldEdits(toFields(current.fields), data.fieldEdits);
+    if (data.settings) {
+      const { isPipelineStage } = await import("@/lib/pipeline/pipeline-stages.shared");
+      if (data.settings.pipelineStage && !isPipelineStage(data.settings.pipelineStage)) throw new Error("Unknown pipeline stage.");
+      patch.settings = { ...((current.settings as FormTemplateSettings | undefined) ?? {}), ...data.settings };
+    }
     const { error } = await db()
       .from("client_form_templates")
       .update(patch)
@@ -225,6 +292,7 @@ export const getClientFormTemplatePdfUrl = createServerFn({ method: "POST" })
       .eq("workspace_id", workspaceId)
       .single();
     if (!t) throw new Error("Template not found.");
+    if (!t.pdf_path) throw new Error("This is a web form — it has no PDF.");
     return { url: await signedUrl(t.pdf_path) };
   });
 
@@ -322,7 +390,7 @@ export const getClientFormResponses = createServerFn({ method: "POST" })
     if (!link) throw new Error("Link not found.");
     const { data: subs, error } = await db()
       .from("client_form_submissions")
-      .select("id, kind, values, pdf_path, file_name, submitted_by_name, created_at")
+      .select("*")
       .eq("link_id", data.linkId)
       .eq("workspace_id", workspaceId)
       .order("created_at", { ascending: false });
@@ -336,6 +404,7 @@ export const getClientFormResponses = createServerFn({ method: "POST" })
         fileName: s.file_name as string | null,
         submittedByName: s.submitted_by_name as string | null,
         createdAt: s.created_at as string,
+        leadId: (s.lead_id as string | null | undefined) ?? null,
         pdfUrl: await signedUrl(
           s.pdf_path,
           s.file_name || `${templateName} - ${link.recipient_name}.pdf`.replace(/[\\/:*?"<>|]/g, "_"),
@@ -353,7 +422,7 @@ async function linkByToken(token: string) {
   const { data } = await db()
     .from("client_form_links")
     .select(
-      "id, workspace_id, template_id, recipient_name, message, prefill, status, expires_at, opened_at, client_form_templates(name, description, pdf_path, file_name, fields, archived_at)",
+      "id, workspace_id, template_id, recipient_name, recipient_email, recipient_company, message, prefill, status, expires_at, opened_at, client_form_templates(*)",
     )
     .eq("token", token)
     .maybeSingle();
@@ -400,14 +469,15 @@ export const getPublicClientForm = createServerFn({ method: "POST" })
       businessName: await businessNameOf(link.workspace_id),
       fields,
       initialValues: initial,
-      blankPdfUrl: await signedUrl(t.pdf_path, t.file_name || `${t.name}.pdf`),
+      source: (t.source === "web" ? "web" : "pdf") as "web" | "pdf",
+      blankPdfUrl: t.pdf_path ? await signedUrl(t.pdf_path, t.file_name || `${t.name}.pdf`) : null,
     };
   });
 
 async function recordSubmission(
   link: Record<string, any>,
   row: { kind: "online" | "upload"; values: FormValues; pdfPath: string | null; fileName: string | null; name?: string },
-) {
+): Promise<string> {
   const { count } = await db()
     .from("client_form_submissions")
     .select("id", { count: "exact", head: true })
@@ -415,21 +485,26 @@ async function recordSubmission(
   if ((count ?? 0) >= MAX_SUBMISSIONS_PER_LINK) {
     throw new Error("This link has reached its limit of responses. Please ask for a new link.");
   }
-  const { error } = await db().from("client_form_submissions").insert({
-    workspace_id: link.workspace_id,
-    link_id: link.id,
-    template_id: link.template_id,
-    kind: row.kind,
-    values: row.values,
-    pdf_path: row.pdfPath,
-    file_name: row.fileName,
-    submitted_by_name: row.name || null,
-  });
-  if (error) throw new Error("Your response could not be saved. Please try again.");
+  const { data: saved, error } = await db()
+    .from("client_form_submissions")
+    .insert({
+      workspace_id: link.workspace_id,
+      link_id: link.id,
+      template_id: link.template_id,
+      kind: row.kind,
+      values: row.values,
+      pdf_path: row.pdfPath,
+      file_name: row.fileName,
+      submitted_by_name: row.name || null,
+    })
+    .select("id")
+    .single();
+  if (error || !saved) throw new Error("Your response could not be saved. Please try again.");
   await db()
     .from("client_form_links")
     .update({ status: "submitted", submitted_at: new Date().toISOString() })
     .eq("id", link.id);
+  return saved.id as string;
 }
 
 export const submitPublicClientForm = createServerFn({ method: "POST" })
@@ -449,6 +524,31 @@ export const submitPublicClientForm = createServerFn({ method: "POST" })
     const values = cleanFormValues(fields, data.values);
     const missing = missingRequiredFields(fields, values);
     if (missing.length) throw new Error(`Please complete: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? "…" : ""}`);
+    const invalid = invalidFields(fields, values);
+    if (invalid.length) throw new Error(`Please check: ${invalid.slice(0, 5).join(", ")}`);
+
+    if (t.source === "web" || !t.pdf_path) {
+      const submissionId = await recordSubmission(link, { kind: "online", values, pdfPath: null, fileName: null, name: data.submittedByName });
+      const settings = (t.settings ?? {}) as FormTemplateSettings;
+      if (settings.addToPipeline) {
+        try {
+          const { addSubmissionToPipeline } = await import("./client-form-leads.server");
+          const leadId = await addSubmissionToPipeline({
+            workspaceId: link.workspace_id,
+            formName: t.name,
+            fields,
+            values,
+            stage: settings.pipelineStage,
+            recipient: { name: link.recipient_name, email: link.recipient_email, company: link.recipient_company },
+          });
+          if (leadId) await db().from("client_form_submissions").update({ lead_id: leadId }).eq("id", submissionId);
+        } catch (err) {
+          // The client's answers are saved either way; the pipeline is a convenience on top.
+          console.error("[client-forms] adding submission to pipeline failed:", (err as Error).message);
+        }
+      }
+      return { ok: true, filledPdfUrl: null };
+    }
 
     await ensureBucket();
     const filled = await fillPdfForm(await downloadPdf(t.pdf_path), values);
@@ -469,6 +569,7 @@ export const createPublicClientFormUploadUrl = createServerFn({ method: "POST" }
   .handler(async ({ data }) => {
     const link = await linkByToken(data.token);
     if (!link || !link.client_form_templates || !linkIsOpen(link)) throw new Error("This link is no longer active.");
+    if (link.client_form_templates.source === "web") throw new Error("This form is filled in online.");
     await ensureBucket();
     const storagePath = `${link.workspace_id}/uploads/${link.id}/${Date.now()}_${safeFileName(data.fileName)}`;
     const { data: signed, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(storagePath);

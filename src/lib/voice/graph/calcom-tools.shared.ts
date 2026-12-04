@@ -19,6 +19,43 @@ export const CALCOM_TOOL_TYPES: Record<string, "check_availability_cal" | "book_
   book_appointment: "book_appointment_cal",
 };
 
+/**
+ * What the call engine pulls out of the conversation for each Cal.com step. Builder function nodes
+ * carry no argument list (only imported Retell flows do), and with none the engine passes no
+ * arguments: availability searched a default week, and booking always failed for want of a time,
+ * name and email.
+ */
+export const CALCOM_TOOL_PARAMETERS: Record<"check_availability_cal" | "book_appointment_cal", Record<string, unknown>> = {
+  check_availability_cal: {
+    type: "object",
+    properties: {
+      start_date: {
+        type: "string",
+        description: "First day to search, as YYYY-MM-DD: the day the caller asked for (resolve 'next Tuesday' or 'tomorrow' against today's date).",
+      },
+      end_date: {
+        type: "string",
+        description: "Last day to search, as YYYY-MM-DD: the same day for a specific day, or a few days later for a vaguer request like 'next week'.",
+      },
+    },
+    required: ["start_date"],
+  },
+  book_appointment_cal: {
+    type: "object",
+    properties: {
+      start: {
+        type: "string",
+        description: "The appointment start, copied exactly (ISO 8601) from the available times the calendar check returned — the one the caller chose.",
+      },
+      name: { type: "string", description: "The caller's full name." },
+      email: { type: "string", description: "The caller's email address, as confirmed with them." },
+      phone: { type: "string", description: "The caller's phone number, if known." },
+      notes: { type: "string", description: "A short summary of what the appointment is about." },
+    },
+    required: ["start", "name", "email"],
+  },
+};
+
 export interface CalcomDefaults {
   apiKey?: string | null;
   eventTypeId?: string | number | null;
@@ -83,11 +120,13 @@ export function withCalcomTools(input: {
     if (!apiKey || !(eventTypeId > 0)) continue;
     const timezone = text(d.toolTimezone) || text(ws.timezone);
 
+    const type = CALCOM_TOOL_TYPES[toolId]!;
     const tool: Record<string, unknown> = {
       ...prev,
       tool_id: toolId,
       name: text(node.name) || text(prev.name) || toolId,
-      type: CALCOM_TOOL_TYPES[toolId],
+      type,
+      parameters: isRecord(prev.parameters) ? prev.parameters : CALCOM_TOOL_PARAMETERS[type],
       cal_api_key: apiKey,
       event_type_id: eventTypeId,
       ...(timezone ? { timezone } : {}),

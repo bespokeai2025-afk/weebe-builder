@@ -1,22 +1,25 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  Archive, Check, Copy, Download, ExternalLink, Eye, FileSignature, FileText, Inbox, Link2,
-  Loader2, Mail, Pencil, Plus, Send, UploadCloud, XCircle,
+  Archive, Check, Copy, Download, ExternalLink, Eye, FileSignature, FileText, Inbox, Kanban, Link2,
+  Loader2, Mail, MonitorSmartphone, Pencil, Plus, Send, UploadCloud, XCircle,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  archiveClientFormTemplate, createClientFormLink, createClientFormTemplateUploadUrl,
+  archiveClientFormTemplate, createClientFormLink, createClientFormTemplateUploadUrl, createWebFormTemplate,
   getClientFormResponses, getClientFormTemplatePdfUrl, listClientFormLinks, listClientFormTemplates,
-  registerClientFormTemplate, revokeClientFormLink, updateClientFormTemplate,
+  listWebFormPresets, registerClientFormTemplate, revokeClientFormLink, updateClientFormTemplate,
 } from "@/lib/client-forms/client-forms.functions";
-import { FORM_CATEGORIES, linkIsOpen, type FormField } from "@/lib/client-forms/client-forms.shared";
+import {
+  FORM_CATEGORIES, linkIsOpen, splitMulti, type FormField, type FormTemplateSettings,
+} from "@/lib/client-forms/client-forms.shared";
+import { PIPELINE_STAGES } from "@/lib/pipeline/pipeline-stages.shared";
 
 export const Route = createFileRoute("/_authenticated/client-forms")({
   head: () => ({ meta: [{ title: "Client Forms — WEBEE" }] }),
@@ -26,6 +29,8 @@ export const Route = createFileRoute("/_authenticated/client-forms")({
 type Template = {
   id: string; name: string; category: string; description: string | null; file_name: string | null;
   page_count: number; fields: FormField[]; created_at: string;
+  /** Absent until the web-forms migration is applied (every form is then a PDF form). */
+  source?: "pdf" | "web"; settings?: FormTemplateSettings | null;
 };
 type LinkRow = {
   id: string; token: string; template_id: string; recipient_name: string; recipient_email: string | null;
@@ -126,6 +131,7 @@ function ClientFormsPage() {
 
   const [tab, setTab] = useState("links");
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [webFormOpen, setWebFormOpen] = useState(false);
   const [linkFor, setLinkFor] = useState<string | null | undefined>(undefined); // undefined = closed
   const [editing, setEditing] = useState<Template | null>(null);
   const [responsesFor, setResponsesFor] = useState<LinkRow | null>(null);
@@ -170,11 +176,14 @@ function ClientFormsPage() {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">Client Forms</p>
           <p className="truncate text-[11px] text-muted-foreground">
-            Send onboarding packs, agreements and other PDF forms as private links, and collect them back.
+            Send onboarding forms, agreements and other forms as private links — online forms or fillable PDFs — and collect them back.
           </p>
         </div>
+        <button className={btnGhost} onClick={() => setWebFormOpen(true)}>
+          <MonitorSmartphone className="h-3.5 w-3.5" /> New web form
+        </button>
         <button className={btnGhost} onClick={() => setUploadOpen(true)}>
-          <UploadCloud className="h-3.5 w-3.5" /> Upload form
+          <UploadCloud className="h-3.5 w-3.5" /> Upload PDF
         </button>
         <button className={btnPrimary} onClick={() => setLinkFor(null)} disabled={!templates.length}>
           <Plus className="h-3.5 w-3.5" /> New link
@@ -219,7 +228,7 @@ function ClientFormsPage() {
               <EmptyState
                 icon={Link2}
                 title="No links yet"
-                body={templates.length ? "Create a link for a client to send them a form." : "Upload a fillable PDF first, then create a link for each client."}
+                body={templates.length ? "Create a link for a client to send them a form." : "Create a web form or upload a fillable PDF first, then create a link for each client."}
                 action={templates.length ? <button className={btnPrimary} onClick={() => setLinkFor(null)}><Plus className="h-3.5 w-3.5" /> New link</button>
                   : <button className={btnPrimary} onClick={() => setUploadOpen(true)}><UploadCloud className="h-3.5 w-3.5" /> Upload form</button>}
               />
@@ -304,23 +313,33 @@ function ClientFormsPage() {
               <EmptyState
                 icon={FileText}
                 title="No forms yet"
-                body="Upload a fillable PDF — an onboarding pack, agreement or script form. Its fields are read automatically."
-                action={<button className={btnPrimary} onClick={() => setUploadOpen(true)}><UploadCloud className="h-3.5 w-3.5" /> Upload form</button>}
+                body="Start from a ready-made web form, such as trades client onboarding, or upload a fillable PDF; its fields are read automatically."
+                action={
+                  <div className="flex gap-2">
+                    <button className={btnPrimary} onClick={() => setWebFormOpen(true)}><MonitorSmartphone className="h-3.5 w-3.5" /> New web form</button>
+                    <button className={btnGhost} onClick={() => setUploadOpen(true)}><UploadCloud className="h-3.5 w-3.5" /> Upload PDF</button>
+                  </div>
+                }
               />
             ) : (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {templates.map((t) => {
                   const visible = t.fields.filter((f) => !f.hidden).length;
+                  const isWeb = t.source === "web";
                   return (
                     <div key={t.id} className="flex flex-col rounded-xl border border-border bg-[hsl(var(--card))] p-4 dark:border-white/[0.07]">
                       <div className="flex items-start justify-between gap-2">
                         <p className="font-semibold leading-snug">{t.name}</p>
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{categoryLabel(t.category)}</span>
+                        <span className="flex shrink-0 gap-1">
+                          {isWeb ? <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">Web form</span> : null}
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{categoryLabel(t.category)}</span>
+                        </span>
                       </div>
                       {t.description ? <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{t.description}</p> : null}
                       <p className="mt-2 text-xs tabular-nums text-muted-foreground">
-                        {t.page_count} page{t.page_count === 1 ? "" : "s"} · {visible} field{visible === 1 ? "" : "s"}
+                        {t.page_count} {isWeb ? "section" : "page"}{t.page_count === 1 ? "" : "s"} · {visible} field{visible === 1 ? "" : "s"}
                       </p>
+                      {isWeb ? <PipelineSetting template={t} onSaved={refresh} /> : null}
                       {t.fields.length === 0 ? (
                         <p className="mt-2 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-400">
                           No fillable fields found — clients can download it and upload a completed copy.
@@ -328,7 +347,7 @@ function ClientFormsPage() {
                       ) : null}
                       <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
                         <button className={btnPrimary} onClick={() => setLinkFor(t.id)}><Send className="h-3.5 w-3.5" /> Create link</button>
-                        <button className={btnGhost} onClick={() => previewPdf(t.id)}><Eye className="h-3.5 w-3.5" /> PDF</button>
+                        {isWeb ? null : <button className={btnGhost} onClick={() => previewPdf(t.id)}><Eye className="h-3.5 w-3.5" /> PDF</button>}
                         {t.fields.length ? (
                           <button className={btnGhost} onClick={() => setEditing(t)}><Pencil className="h-3.5 w-3.5" /> Fields</button>
                         ) : null}
@@ -353,6 +372,11 @@ function ClientFormsPage() {
         </Tabs>
       </div>
 
+      <WebFormDialog
+        open={webFormOpen}
+        onOpenChange={setWebFormOpen}
+        onDone={(name) => { refresh(); setTab("templates"); toast.success(`"${name}" created — create a link to send it`); }}
+      />
       <UploadTemplateDialog open={uploadOpen} onOpenChange={setUploadOpen} onDone={(fields) => { refresh(); setTab("templates"); toast.success(`Form added — ${fields} field${fields === 1 ? "" : "s"} found`); }} />
       <CreateLinkDialog
         open={linkFor !== undefined}
@@ -628,7 +652,7 @@ function EditFieldsDialog({ template, onClose, onSaved }: { template: Template; 
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-muted text-left text-[11px] uppercase tracking-wide text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 font-medium">Page</th>
+                <th className="px-3 py-2 font-medium">{template.source === "web" ? "Section" : "Page"}</th>
                 <th className="px-3 py-2 font-medium">Label shown to the client</th>
                 <th className="px-3 py-2 font-medium">Type</th>
                 <th className="px-3 py-2 text-center font-medium">Required</th>
@@ -638,11 +662,11 @@ function EditFieldsDialog({ template, onClose, onSaved }: { template: Template; 
             <tbody className="divide-y divide-border dark:divide-white/[0.06]">
               {rows.map((r) => (
                 <tr key={r.name} className={cn(r.hidden && "opacity-50")}>
-                  <td className="px-3 py-1.5 tabular-nums text-muted-foreground">{r.page + 1}</td>
+                  <td className="px-3 py-1.5 text-xs tabular-nums text-muted-foreground">{r.section ?? r.page + 1}</td>
                   <td className="px-3 py-1.5">
                     <input className={cn(inputCls, "py-1")} value={r.label} onChange={(e) => patch(r.name, { label: e.target.value })} title={`PDF field: ${r.name}`} />
                   </td>
-                  <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.type === "text" && r.multiline ? "long text" : r.type}</td>
+                  <td className="px-3 py-1.5 text-xs text-muted-foreground">{r.type === "text" && r.multiline ? "long text" : r.type === "multiselect" ? "multi-choice" : r.type}</td>
                   <td className="px-3 py-1.5 text-center"><input type="checkbox" checked={!!r.required} onChange={(e) => patch(r.name, { required: e.target.checked })} /></td>
                   <td className="px-3 py-1.5 text-center"><input type="checkbox" checked={!!r.hidden} onChange={(e) => patch(r.name, { hidden: e.target.checked })} /></td>
                 </tr>
@@ -683,16 +707,25 @@ function ResponsesDialog({ link, onClose }: { link: LinkRow; onClose: () => void
                     {r.kind === "online" ? "Filled online" : "Uploaded a completed copy"} · {new Date(r.createdAt).toLocaleString()}
                     {r.submittedByName ? ` · by ${r.submittedByName}` : ""}
                   </p>
-                  {r.pdfUrl ? (
-                    <a className={btnPrimary} href={r.pdfUrl} target="_blank" rel="noreferrer"><Download className="h-3.5 w-3.5" /> PDF</a>
-                  ) : null}
+                  <div className="flex gap-1.5">
+                    {r.leadId ? (
+                      <Link to="/pipeline" className={btnGhost} title="This response was added to the sales pipeline">
+                        <Kanban className="h-3.5 w-3.5" /> In pipeline
+                      </Link>
+                    ) : null}
+                    {r.pdfUrl ? (
+                      <a className={btnPrimary} href={r.pdfUrl} target="_blank" rel="noreferrer"><Download className="h-3.5 w-3.5" /> PDF</a>
+                    ) : null}
+                  </div>
                 </div>
                 {answered.length ? (
                   <dl className="mt-3 grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                     {answered.map((f) => (
                       <div key={f.name} className="contents">
                         <dt className="text-xs text-muted-foreground">{f.label}</dt>
-                        <dd className="whitespace-pre-wrap break-words text-sm">{r.values[f.name] === true ? "Yes" : String(r.values[f.name])}</dd>
+                        <dd className="whitespace-pre-wrap break-words text-sm">
+                          {r.values[f.name] === true ? "Yes" : f.type === "multiselect" ? splitMulti(r.values[f.name]).join(", ") : String(r.values[f.name])}
+                        </dd>
                       </div>
                     ))}
                   </dl>
@@ -702,6 +735,106 @@ function ResponsesDialog({ link, onClose }: { link: LinkRow; onClose: () => void
               </div>
             );
           })}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Whether a web form's submissions become leads, and which pipeline column they start in. */
+function PipelineSetting({ template, onSaved }: { template: Template; onSaved: () => void }) {
+  const updateFn = useServerFn(updateClientFormTemplate);
+  const [busy, setBusy] = useState(false);
+  const on = template.settings?.addToPipeline === true;
+  const stage = template.settings?.pipelineStage ?? "lead";
+
+  async function save(next: FormTemplateSettings) {
+    setBusy(true);
+    try {
+      await updateFn({ data: { id: template.id, settings: next } });
+      onSaved();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-2 text-xs">
+      <label className="flex cursor-pointer items-center gap-2">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5 accent-[hsl(var(--primary))]"
+          checked={on}
+          disabled={busy}
+          onChange={(e) => save({ addToPipeline: e.target.checked, pipelineStage: stage })}
+        />
+        <span>Add submissions to the pipeline</span>
+      </label>
+      {on ? (
+        <select
+          aria-label="Pipeline stage for new leads"
+          className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs dark:border-white/[0.1]"
+          value={stage}
+          disabled={busy}
+          onChange={(e) => save({ addToPipeline: true, pipelineStage: e.target.value })}
+        >
+          {PIPELINE_STAGES.map((s) => (
+            <option key={s.id} value={s.id}>{s.label}</option>
+          ))}
+        </select>
+      ) : null}
+      {busy ? <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" /> : null}
+    </div>
+  );
+}
+
+/** Start a web form from a ready-made one. */
+function WebFormDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; onDone: (name: string) => void }) {
+  const presetsFn = useServerFn(listWebFormPresets);
+  const createFn = useServerFn(createWebFormTemplate);
+  const q = useQuery({ queryKey: ["web-form-presets"], queryFn: () => presetsFn(), enabled: open, throwOnError: false });
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function create(presetId: string) {
+    setBusy(presetId);
+    try {
+      const { template } = await createFn({ data: { presetId } });
+      onOpenChange(false);
+      onDone(template.name);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!busy) onOpenChange(o); }}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>New web form</DialogTitle>
+          <DialogDescription>
+            Clients fill it in on their phone or computer — no PDF needed. You can rename fields, make them required or hide them afterwards.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2">
+          {q.isLoading ? <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div> : null}
+          {(q.data?.presets ?? []).map((p) => (
+            <div key={p.id} className="rounded-xl border border-border p-4 dark:border-white/[0.08]">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-semibold">{p.name}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{p.description}</p>
+                  <p className="mt-2 text-[11px] tabular-nums text-muted-foreground">{p.fieldCount} fields · {categoryLabel(p.category)}</p>
+                </div>
+                <button className={btnPrimary} onClick={() => create(p.id)} disabled={!!busy}>
+                  {busy === p.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </DialogContent>
     </Dialog>
