@@ -184,7 +184,18 @@ export function importAgentJson(raw: string): {
   const rawNodes: AnyObj[] = Array.isArray(cf.nodes) ? cf.nodes : [];
 
   if (!rawNodes.length) {
-    throw new Error("No nodes found in JSON (expected conversationFlow.nodes).");
+    // A written agent spec (steps, rules, trades…) rather than a flow: its conversation_flow is a
+    // list of steps with no nodes or transitions to load.
+    const looksLikeSpec =
+      Array.isArray(data.conversation_flow) ||
+      Array.isArray(data.conversationFlow) ||
+      (data.personality && typeof data.personality === "object") ||
+      Array.isArray(data.call_handling_rules);
+    throw new Error(
+      looksLikeSpec
+        ? "This file describes an agent (its steps and rules) but has no flow to load: no nodes or transitions. Import a flow exported from the builder or Retell (conversationFlow.nodes), or build the flow from this description first."
+        : "No nodes found in JSON (expected conversationFlow.nodes).",
+    );
   }
 
   // Build nodes
