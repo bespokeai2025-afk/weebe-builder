@@ -133,7 +133,9 @@ const voiceGatewayPlugin = (srvxServer) => {
         return;
       }
       const { mountVoiceGateways } = await import("../dist/voice-gateway.mjs");
-      mountVoiceGateways(httpServer);
+      // production: voice owns shutdown (calls drain and are saved on a deploy) and runs the
+      // stale-call sweep — see installVoiceShutdown in src/lib/voice/gateway/mount.ts.
+      mountVoiceGateways(httpServer, { production: true });
     })
     .catch((err) => {
       console.error(

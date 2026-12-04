@@ -99,8 +99,9 @@ export function TestCallPrepDialog({
       locale: settings.speechLanguages?.[0] ?? settings.language,
       timezone: settings.timezone,
       phoneCountryCode: settings.phoneCountryCode,
+      defaultVariables: settings.defaultVariables,
     }),
-    [settings.speechLanguages, settings.language, settings.timezone, settings.phoneCountryCode],
+    [settings.speechLanguages, settings.language, settings.timezone, settings.phoneCountryCode, settings.defaultVariables],
   );
   const fields = useMemo(
     () => collectTestCallFields(nodes, declared, new Date(), where),

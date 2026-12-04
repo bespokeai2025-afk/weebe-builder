@@ -40,7 +40,9 @@ export type DisconnectionReason =
   | "dial_no_answer"
   | "error_llm_websocket_open"
   | "error_frontend_corrupted_payload"
-  | "error_unknown";
+  | "error_unknown"
+  /** The server was replaced (a deploy) while the call was still running. */
+  | "server_restart";
 
 export interface RetellCallAnalysis {
   call_summary?: string | null;

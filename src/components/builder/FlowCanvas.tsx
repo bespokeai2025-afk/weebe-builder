@@ -310,6 +310,7 @@ function CanvasInner({
    */
   const activeNodeId = useBuilderStore((st) => st.activeNodeId);
   const phoneCountryCode = useBuilderStore((st) => st.settings.phoneCountryCode);
+  const defaultVariables = useBuilderStore((st) => st.settings.defaultVariables);
   useEffect(() => {
     if (!activeNodeId) return;
     const node = rf.getNode(activeNodeId);
@@ -340,8 +341,8 @@ function CanvasInner({
   );
   const edgeTypes = useMemo(() => ({ flow: FlowDeletableEdge }), []);
   const issueMap = useMemo(
-    () => issueMapFromList(validateFlow(nodes, edges, variables, { phoneCountryCode })),
-    [nodes, edges, variables, phoneCountryCode],
+    () => issueMapFromList(validateFlow(nodes, edges, variables, { phoneCountryCode, defaultVariables })),
+    [nodes, edges, variables, phoneCountryCode, defaultVariables],
   );
 
   useEffect(() => {

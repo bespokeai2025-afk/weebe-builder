@@ -13,6 +13,7 @@ import { analyzeCall, type ToolOutcomeForAnalysis } from "./analysis";
 import { CallRecorder } from "./recording";
 import { formatTranscript, mergeTurns, toTranscriptObject } from "./transcript";
 import { emitVoiceEvent } from "./webhook";
+import { registerActiveCall, trackCallFinishing, unregisterActiveCall } from "./active-calls";
 import { callCostLogLines, type CallUsageMeter } from "../usage-meter.shared";
 import type {
   AnalysisField,
@@ -140,6 +141,8 @@ export class NativeCallLifecycle {
   /** Call once the media path is up. Resets the clock to the connect moment. */
   started(): void {
     this.startedAt = this.now();
+    // Known to the shutdown drain from here until it ends — see active-calls.ts.
+    if (!this.finished) registerActiveCall({ callId: this.identity.callId, end: (reason) => this.ended(reason) });
     this.fire("call_started", { call_status: "registered" });
   }
 
@@ -186,11 +189,12 @@ export class NativeCallLifecycle {
     if (this.finished) return;
     this.finished = true;
     this.endedAt = this.now();
-    await this.fireAndWait("call_failed", {
+    unregisterActiveCall(this.identity.callId);
+    await trackCallFinishing(this.fireAndWait("call_failed", {
       call_status: "error",
       disconnection_reason: reason,
       metadata: detail ? { ...this.baseMetadata(), error: detail } : this.baseMetadata(),
-    });
+    }));
   }
 
   mergeDynamicVariables(values: Record<string, string>): void {
@@ -230,7 +234,12 @@ export class NativeCallLifecycle {
     if (this.finished) return;
     this.finished = true;
     this.endedAt = this.now();
-    const disconnection = this.transferTarget ? "call_transfer" : reason;
+    unregisterActiveCall(this.identity.callId);
+    // Shutdown waits on this, so a call ended during a deploy is fully saved before the process exits.
+    await trackCallFinishing(this.finish(this.transferTarget ? "call_transfer" : reason));
+  }
+
+  private async finish(disconnection: DisconnectionReason): Promise<void> {
 
     await this.fireAndWait("call_ended", {
       call_status: "ended",

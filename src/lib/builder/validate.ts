@@ -1,4 +1,5 @@
 import { getNodeDef, missingRequiredFields } from "./node-registry";
+import type { AgentDefaultVariable } from "./default-variables.shared";
 import type { Edge } from "@xyflow/react";
 import type { BuilderVariable, FlowNode } from "./types";
 import { isE164, LEGACY_PHONE_COUNTRY_CODE, normalizeTransferNumber } from "./export-conversation-flow";
@@ -38,8 +39,10 @@ function graphAdjacency(nodes: FlowNode[], edges: Edge[]): Map<string, string[]>
 
 function reachableIds(startId: string, nodes: FlowNode[], edges: Edge[]): Set<string> {
   const outgoing = graphAdjacency(nodes, edges);
-  const seen = new Set<string>([startId]);
-  const queue = [startId];
+  // A global node can be entered from anywhere in the call, so it needs no incoming edge.
+  const entries = [startId, ...nodes.filter((n) => n.data.isGlobalNode && n.id !== startId).map((n) => n.id)];
+  const seen = new Set<string>(entries);
+  const queue = [...entries];
   while (queue.length) {
     const id = queue.shift()!;
     for (const next of outgoing.get(id) ?? []) {
@@ -123,7 +126,7 @@ export function validateFlow(
   nodes: FlowNode[],
   edges: Edge[],
   variables: BuilderVariable[] = [],
-  options: { phoneCountryCode?: string } = {},
+  options: { phoneCountryCode?: string; defaultVariables?: AgentDefaultVariable[] } = {},
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   for (const n of nodes) {
@@ -383,7 +386,7 @@ export function validateFlow(
     });
   }
   const unknownByNode = new Map<string, { label: string; names: string[] }>();
-  for (const hit of unknownTemplateVars(nodes, variables)) {
+  for (const hit of unknownTemplateVars(nodes, variables, options.defaultVariables)) {
     const cur = unknownByNode.get(hit.nodeId) ?? { label: hit.nodeLabel, names: [] };
     if (!cur.names.includes(hit.name)) cur.names.push(hit.name);
     unknownByNode.set(hit.nodeId, cur);

@@ -27,6 +27,10 @@ export const ENGINE_CONFIG_ENV = {
   cartesiaCatalogApiVersion: "WEBEE_CARTESIA_CATALOG_API_VERSION",
   speechPromptWarmup: "WEBEE_NATIVE_LLM_WARMUP",
   openAiServiceTier: "WEBEE_NATIVE_OPENAI_SERVICE_TIER",
+  shutdownDrainMs: "WEBEE_VOICE_SHUTDOWN_DRAIN_MS",
+  shutdownFinalizeMs: "WEBEE_VOICE_SHUTDOWN_FINALIZE_MS",
+  platformDrainSeconds: "RAILWAY_DEPLOYMENT_DRAINING_SECONDS",
+  staleCallSweepIntervalMs: "WEBEE_STALE_CALL_SWEEP_INTERVAL_MS",
 } as const;
 
 /**
@@ -133,4 +137,32 @@ export function cartesiaCatalogApiVersion(): string {
   const raw = typeof process !== "undefined" ? process.env?.[ENGINE_CONFIG_ENV.cartesiaCatalogApiVersion] : undefined;
   const text = String(raw ?? "").trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "2026-08-14";
+}
+
+/**
+ * On shutdown (a deploy), how long ended calls get to finish saving their transcript, recording
+ * and analysis before the process exits.
+ */
+export function voiceShutdownFinalizeMs(): number {
+  return envNumber(ENGINE_CONFIG_ENV.shutdownFinalizeMs, 20_000);
+}
+
+/**
+ * On shutdown, how long live calls may keep running before they are ended and saved.
+ *
+ * Set explicitly, or taken from the host's own stop grace period (Railway's
+ * RAILWAY_DEPLOYMENT_DRAINING_SECONDS) minus the finalize time and a safety margin, so calls are
+ * saved before the host force-kills the process. Without either, a short default.
+ */
+export function voiceShutdownDrainMs(): number {
+  const explicit = envNumber(ENGINE_CONFIG_ENV.shutdownDrainMs, 0);
+  if (explicit) return explicit;
+  const platformMs = envNumber(ENGINE_CONFIG_ENV.platformDrainSeconds, 0) * 1000;
+  if (platformMs) return Math.max(0, platformMs - voiceShutdownFinalizeMs() - 5_000);
+  return 20_000;
+}
+
+/** How often the server closes off calls left "in progress" by a process that died. */
+export function staleCallSweepIntervalMs(): number {
+  return envNumber(ENGINE_CONFIG_ENV.staleCallSweepIntervalMs, 5 * 60_000);
 }

@@ -15,7 +15,8 @@ import {
 export function useFlowVariables(): FlowVariableRef[] {
   const nodes = useBuilderStore((s) => s.nodes);
   const declared = useBuilderStore((s) => s.variables);
-  return useMemo(() => collectFlowVariables(nodes, declared), [nodes, declared]);
+  const defaults = useBuilderStore((s) => s.settings.defaultVariables);
+  return useMemo(() => collectFlowVariables(nodes, declared, defaults), [nodes, declared, defaults]);
 }
 
 function VariableMenu({

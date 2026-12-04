@@ -107,7 +107,14 @@ describe("assignedRecordsOnly enforcement (source contract)", () => {
 
   it("pipeline.functions.ts guards detail + mutations", () => {
     const src = read("src/lib/pipeline/pipeline.functions.ts");
-    for (const fn of ["getLeadDetail", "setSaleDoneAmount", "setLeadPipelineStage", "getPipelineLeads"]) {
+    // getPipelineLeads' loader lives in pipeline-leads.server.ts (loaded on the server only, so it
+    // stays out of the browser bundle); the guard is checked there.
+    const loader = read("src/lib/pipeline/pipeline-leads.server.ts");
+    const loadStart = loader.indexOf("export async function loadPipelineLeads");
+    expect(loadStart, "loadPipelineLeads missing").toBeGreaterThan(-1);
+    expect(/assignedRecordsOnly|assignedOnly/.test(loader.slice(loadStart)), "loadPipelineLeads lost its assignedRecordsOnly guard").toBe(true);
+    expect(src.slice(src.indexOf("export const getPipelineLeads")), "getPipelineLeads must use loadPipelineLeads").toMatch(/loadPipelineLeads/);
+    for (const fn of ["getLeadDetail", "setSaleDoneAmount", "setLeadPipelineStage"]) {
       const start = src.indexOf(`export const ${fn}`);
       expect(start, `${fn} missing`).toBeGreaterThan(-1);
       const next = src.indexOf("export const", start + 10);

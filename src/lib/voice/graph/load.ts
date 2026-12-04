@@ -12,6 +12,7 @@
 
 import { exportAgentJson } from "../../builder/export-conversation-flow";
 import { appendHandbookInstructions } from "./handbook-instructions.shared";
+import { defaultVariableValues } from "../../builder/default-variables.shared";
 import type { ConversationFlow, VariableValue } from "./types";
 
 export interface LoadedFlow {
@@ -93,17 +94,31 @@ export function loadFlowFromAgent(
   // exported flow above is left exactly as Retell expects it. The native engine has no such
   // built-in behaviour — only whatever text the LLM actually sees — so the equivalent instructions
   // are appended here, for this compiled-for-native-execution copy only.
-  flow.global_prompt = appendHandbookInstructions(flow.global_prompt ?? "", cfg);
+  // The agent's business details, then whatever the call itself passes (which wins).
+  const variables = { ...seedVariables(declared), ...defaultVariableValues(cfg), ...dynamicVariables };
+  // Filled once, at call start, so the prompt stays the same bytes all call (prompt cache).
+  flow.global_prompt = fillKnownVariables(appendHandbookInstructions(flow.global_prompt ?? "", cfg), variables);
 
   return {
     flow,
-    variables: { ...seedVariables(declared), ...dynamicVariables },
+    variables,
     variableNames: declared
       .map((item) => (isRecord(item) ? String(item.name ?? "").trim() : ""))
       .filter(Boolean),
     warnings,
     builderNodes: nodes,
   };
+}
+
+/**
+ * Replace {{name}} with its value where the call has one; anything unset is left as written for
+ * the engine's own handling, never blanked.
+ */
+export function fillKnownVariables(text: string, variables: Record<string, VariableValue>): string {
+  return text.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (whole, name: string) => {
+    const v = variables[name];
+    return typeof v === "string" ? (v.trim() ? v : whole) : typeof v === "number" || typeof v === "boolean" ? String(v) : whole;
+  });
 }
 
 /**

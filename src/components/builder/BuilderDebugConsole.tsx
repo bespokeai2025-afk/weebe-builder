@@ -32,10 +32,11 @@ export function BuilderDebugConsole() {
   const edges = useBuilderStore((s) => s.edges);
   const variables = useBuilderStore((s) => s.variables);
   const phoneCountryCode = useBuilderStore((s) => s.settings.phoneCountryCode);
+  const defaultVariables = useBuilderStore((s) => s.settings.defaultVariables);
   const [tab, setTab] = useState<"timeline" | "validation" | "latency" | "cost">("timeline");
   const issues = useMemo(
-    () => validateFlow(nodes, edges, variables, { phoneCountryCode }),
-    [nodes, edges, variables, phoneCountryCode],
+    () => validateFlow(nodes, edges, variables, { phoneCountryCode, defaultVariables }),
+    [nodes, edges, variables, phoneCountryCode, defaultVariables],
   );
 
   const canSeeCostFn = useServerFn(checkCanSeeCallCost);

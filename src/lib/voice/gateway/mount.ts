@@ -15,6 +15,12 @@ import type { Duplex } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { WebSocketServer } from "ws";
 import { registerLocalHttpServer } from "../lifecycle/webhook";
+import { activeCallIds, drainActiveCalls, isVoiceDraining } from "../lifecycle/active-calls";
+import {
+  staleCallSweepIntervalMs,
+  voiceShutdownDrainMs,
+  voiceShutdownFinalizeMs,
+} from "../engine-config.shared";
 import { cascadeRoute } from "./cascade.gateway";
 import { frejunRoute } from "./frejun.gateway";
 import { hyperStreamRoute } from "./hyperstream.gateway";
@@ -32,6 +38,11 @@ export interface MountOptions {
   /** Port the app is listening on, used to build the internal base URL. */
   port?: number;
   routes?: VoiceGatewayRoute[];
+  /**
+   * Production only: this module owns process shutdown and error handling (see
+   * installVoiceShutdown) and runs the stale-call sweep itself. Off in dev, where Vite owns them.
+   */
+  production?: boolean;
 }
 
 /** Marker so repeated mounts (dev server restarts) don't stack listeners. */
@@ -50,10 +61,16 @@ const GUARDED = Symbol.for("webee.voiceProcessGuards");
  * These log the full error (so the real bug is visible in `journalctl -u webespoke`) and keep the
  * server running.
  */
-export function installVoiceProcessGuards(): void {
+export function installVoiceProcessGuards(takeOver = false): void {
   const proc = process as NodeJS.Process & { [GUARDED]?: boolean };
   if (proc[GUARDED]) return;
   proc[GUARDED] = true;
+  // srvx's production server installs handlers that call process.exit(1) on any stray error, which
+  // made these guards pointless: both ran, and the exit dropped every live call anyway.
+  if (takeOver) {
+    process.removeAllListeners("unhandledRejection");
+    process.removeAllListeners("uncaughtException");
+  }
   process.on("unhandledRejection", (reason) => {
     const err = reason instanceof Error ? reason : new Error(String(reason));
     console.error(`[process] unhandled promise rejection (kept running): ${err.stack ?? err.message}`);
@@ -89,7 +106,11 @@ export function mountVoiceGateways(
   const target = httpServer as HttpServer & { [MOUNTED]?: boolean };
   if (target[MOUNTED]) return [];
   target[MOUNTED] = true;
-  installVoiceProcessGuards();
+  installVoiceProcessGuards(options.production === true);
+  if (options.production) {
+    installVoiceShutdown(httpServer);
+    startStaleCallSweep();
+  }
 
   const routes = options.routes ?? VOICE_GATEWAY_ROUTES;
 
@@ -126,6 +147,12 @@ export function mountVoiceGateways(
     for (const route of routes) {
       const params = route.match(url.pathname);
       if (!params) continue;
+
+      // Shutting down: the platform is already sending new traffic to the replacement server.
+      if (isVoiceDraining()) {
+        rejectUpgrade(socket, "503 Service Unavailable", "Server restarting — please call again.");
+        return;
+      }
 
       try {
         const problem = route.preflight?.(url) ?? null;
@@ -164,4 +191,77 @@ export function mountVoiceGateways(
     `[voice-gateway] mounted ${routes.length} routes: ${routes.map((r) => r.name).join(", ")}`,
   );
   return routes;
+}
+
+const SHUTDOWN = Symbol.for("webee.voiceShutdownInstalled");
+
+/**
+ * Graceful shutdown for deploys.
+ *
+ * When the host stops this process (SIGTERM on a deploy), take no new calls, let live calls finish,
+ * end and save any still running when the drain time is up, then close the server and exit.
+ *
+ * The HTTP listener stays open until calls are saved: a call's end-of-call events are delivered to
+ * this same server over loopback (lifecycle/webhook.ts), so closing it first — which srvx's own
+ * shutdown does immediately — is what left calls stuck "in progress" with nothing saved. srvx's
+ * handlers are therefore replaced, not added to.
+ */
+export function installVoiceShutdown(httpServer: HttpServer): void {
+  const proc = process as NodeJS.Process & { [SHUTDOWN]?: boolean };
+  if (proc[SHUTDOWN]) return;
+  proc[SHUTDOWN] = true;
+  process.removeAllListeners("SIGTERM");
+  process.removeAllListeners("SIGINT");
+
+  let stopping = false;
+  const log = (line: string) => console.log(`[voice-shutdown] ${line}`);
+
+  const shutdown = async (signal: NodeJS.Signals) => {
+    if (stopping) {
+      // A second signal (Ctrl+C twice, or the host losing patience) means stop now.
+      log(`${signal} again — exiting immediately`);
+      process.exit(1);
+    }
+    stopping = true;
+    const drainMs = voiceShutdownDrainMs();
+    const finalizeMs = voiceShutdownFinalizeMs();
+    log(`${signal} received — no new calls; draining for up to ${Math.round(drainMs / 1000)}s`);
+    try {
+      const r = await drainActiveCalls({ drainMs, finalizeMs, log });
+      log(`calls finished=${r.endedNaturally} ended-by-shutdown=${r.forcedEnd} unsaved=${r.unsaved}`);
+    } catch (err) {
+      log(`drain failed: ${(err as Error).message}`);
+    }
+    const closed = new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    httpServer.closeAllConnections?.();
+    await Promise.race([closed, new Promise((r) => setTimeout(r, 3_000))]);
+    log("exiting");
+    process.exit(0);
+  };
+
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}
+
+/**
+ * Close off calls a dead process left "in progress". Runs in the server itself so it doesn't
+ * depend on an external cron reaching the right host.
+ */
+function startStaleCallSweep(): void {
+  const interval = staleCallSweepIntervalMs();
+  const run = async () => {
+    try {
+      const [{ sweepStaleNativeCalls }, { makeSupabaseAdmin }] = await Promise.all([
+        import("../lifecycle/stale-call-sweep.server"),
+        import("./telephony-core"),
+      ]);
+      const r = await sweepStaleNativeCalls(makeSupabaseAdmin(), Date.now(), activeCallIds());
+      if (r.closed) console.log(`[stale-call-sweep] closed=${r.closed} calls=${r.callIds.join(",")}`);
+    } catch (err) {
+      console.error(`[stale-call-sweep] failed: ${(err as Error).message}`);
+    }
+  };
+  // The first pass waits one interval: a previous process may still be draining its calls.
+  const timer = setInterval(() => void run(), interval);
+  timer.unref?.();
 }

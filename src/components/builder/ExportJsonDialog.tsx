@@ -45,7 +45,7 @@ export function ExportJsonDialog({
     }
   }, [settings.conversationFlowId, setSettings]);
 
-  const issues = validateFlow(nodes, edges, variables, { phoneCountryCode: settings.phoneCountryCode });
+  const issues = validateFlow(nodes, edges, variables, { phoneCountryCode: settings.phoneCountryCode, defaultVariables: settings.defaultVariables });
   let json = "";
   let exportError: string | null = null;
   try {

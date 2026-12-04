@@ -9,6 +9,7 @@ import {
 } from "../voice/graph/equations.shared";
 import { allNodeKinds, importTypeMap } from "./node-registry";
 import { normalizeBuilderSpeechMode } from "../voice/graph/speech-mode.shared";
+import { defaultVariablesFromRetell } from "./default-variables.shared";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyObj = Record<string, any>;
@@ -431,6 +432,9 @@ export function importAgentJson(raw: string): {
   rawAgent.__key_order = Object.keys(data);
   const settings: Partial<BuilderSettings> = {
     agentName: data.agent_name ?? cf.agent_name,
+    ...(defaultVariablesFromRetell(cf.default_dynamic_variables).length
+      ? { defaultVariables: defaultVariablesFromRetell(cf.default_dynamic_variables) }
+      : {}),
     agentId: data.agent_id || undefined,
     conversationFlowId: cf.conversation_flow_id,
     globalPrompt:

@@ -298,7 +298,7 @@ export function RetellDeployDialog({
 
   const flowIssues = useMemo(
     () => [
-      ...validateFlow(nodes, edges, variables, { phoneCountryCode: settings.phoneCountryCode }),
+      ...validateFlow(nodes, edges, variables, { phoneCountryCode: settings.phoneCountryCode, defaultVariables: settings.defaultVariables }),
       // What WEBEE Native would drop or ignore in this flow (empty on other engines).
       ...nativeEngineIssues(nodes, edges, settings, variables),
     ],
@@ -390,7 +390,7 @@ export function RetellDeployDialog({
   async function handleDeploy(kind: "create" | "update") {
     // Block deploy if flow has validation errors.
     const { nodes: n, edges: e, variables: v, settings: st } = useBuilderStore.getState();
-    const errs = validateFlow(n, e, v, { phoneCountryCode: st.phoneCountryCode }).filter(
+    const errs = validateFlow(n, e, v, { phoneCountryCode: st.phoneCountryCode, defaultVariables: st.defaultVariables }).filter(
       (i) => i.level === "error",
     );
     if (errs.length > 0) {

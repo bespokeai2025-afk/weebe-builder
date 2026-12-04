@@ -6,6 +6,7 @@
  */
 import { referencedTemplateVars } from "../voice/graph/speech-prompt.shared";
 import type { BuilderVariable, FlowNode } from "./types";
+import { cleanDefaultVariables, type AgentDefaultVariable } from "./default-variables.shared";
 
 export type FlowVariableSource =
   | "system"
@@ -13,7 +14,8 @@ export type FlowVariableSource =
   | "http"
   | "whatsapp"
   | "post_call"
-  | "transfer";
+  | "transfer"
+  | "agent_default";
 
 export interface FlowVariableRef {
   name: string;
@@ -81,11 +83,15 @@ function namesFromSingleBraces(text: string | undefined): string[] {
 export function collectFlowVariables(
   nodes: FlowNode[],
   declared: BuilderVariable[] = [],
+  defaults: AgentDefaultVariable[] = [],
 ): FlowVariableRef[] {
   const out: FlowVariableRef[] = [];
   const seen = new Map<string, number>();
 
   for (const sys of SYSTEM_FLOW_VARS) pushUnique(out, seen, { ...sys });
+  for (const d of cleanDefaultVariables(defaults)) {
+    pushUnique(out, seen, { name: d.name, source: "agent_default", description: d.value || "No value set yet" });
+  }
 
   for (const n of nodes) {
     const d = n.data;
@@ -203,8 +209,9 @@ export function nodeTemplateTexts(node: FlowNode): string[] {
 export function unknownTemplateVars(
   nodes: FlowNode[],
   declared: BuilderVariable[] = [],
+  defaults: AgentDefaultVariable[] = [],
 ): Array<{ name: string; nodeId: string; nodeLabel: string }> {
-  const known = definedVariableNames(collectFlowVariables(nodes, declared));
+  const known = definedVariableNames(collectFlowVariables(nodes, declared, defaults));
   const hits: Array<{ name: string; nodeId: string; nodeLabel: string }> = [];
   const seen = new Set<string>();
   for (const n of nodes) {
@@ -283,6 +290,8 @@ export function sourceLabel(source: FlowVariableSource): string {
       return "Post-call";
     case "transfer":
       return "Transfer";
+    case "agent_default":
+      return "Business details";
   }
 }
 
@@ -302,6 +311,8 @@ export interface TestCallLocale {
   timezone?: string;
   /** Calling code, digits only. */
   phoneCountryCode?: string;
+  /** The agent's business details: their values pre-fill the form. */
+  defaultVariables?: AgentDefaultVariable[];
 }
 
 function safeLocale(locale?: string): string {
@@ -440,19 +451,22 @@ export function collectTestCallFields(
     }
   }
 
-  const refs = collectFlowVariables(nodes, declared);
-  const extras = unknownTemplateVars(nodes, declared);
+  const defaults = cleanDefaultVariables(where.defaultVariables);
+  const defaultValue = new Map(defaults.map((d) => [d.name, d.value]));
+  const refs = collectFlowVariables(nodes, declared, defaults);
+  const extras = unknownTemplateVars(nodes, declared, defaults);
   const byName = new Map<string, TestCallField>();
   const declaredByName = new Map(declared.map((v) => [v.name.trim(), v]));
 
   const include = (name: string, source: TestCallField["source"], description?: string) => {
     if (!name || ANALYSIS_ONLY_VARS.has(name)) return;
     if (name === "call_id" || name === "agent_number") return;
-    if (source === "post_call" && !spokenNames.has(name)) return;
+    if ((source === "post_call" || source === "agent_default") && !spokenNames.has(name)) return;
     if (isAnalysisPrompt(description) && !spokenNames.has(name)) return;
     const row = declaredByName.get(name);
     const example = String(row?.defaultValue ?? row?.examples?.[0] ?? "").trim();
-    const suggested = suggestTestCallValue(name, now, where) || (isAnalysisPrompt(example) ? "" : example);
+    const suggested =
+      defaultValue.get(name) || suggestTestCallValue(name, now, where) || (isAnalysisPrompt(example) ? "" : example);
     byName.set(name, {
       name,
       description: shortFieldHint({

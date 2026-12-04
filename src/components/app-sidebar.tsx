@@ -6,6 +6,7 @@ import {
   Bot,
   Workflow,
   CalendarDays,
+  CalendarClock,
   CreditCard,
   ShieldCheck,
   Mail,
@@ -206,6 +207,7 @@ const WORKSPACE_NAV_ITEMS: NavItem[] = [
 const ADMINISTRATION_NAV_ITEMS: NavItem[] = [
   { title: "Team",         url: "/settings/account",      icon: Users },
   { title: "Integrations", url: "/settings/integrations", icon: Plug },
+  { title: "Calendar & Cal.com", url: "/settings/calendar", icon: CalendarClock },
   { title: "Billing",      url: "/billing",               icon: CreditCard },
   { title: "Settings",     url: "/settings/integrations", icon: Settings },
 ];
@@ -971,6 +973,10 @@ export function AppSidebar() {
             <DropdownMenuItem onClick={() => navigate({ to: "/settings/white-label" })}>
               <Palette className="mr-2 h-4 w-4" />
               White Label
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigate({ to: "/settings/calendar" })}>
+              <CalendarClock className="mr-2 h-4 w-4" />
+              Calendar &amp; Cal.com
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => navigate({ to: "/settings/crm" })}>
               <Settings className="mr-2 h-4 w-4" />

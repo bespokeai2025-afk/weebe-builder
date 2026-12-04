@@ -101,6 +101,7 @@ import { ImportSystemMindDraftDialog } from "./ImportSystemMindDraftDialog";
 import { RetellDeployDialog, type TxEntry, type CallEndMeta } from "./RetellDeployDialog";
 import { VoiceCopilotButton } from "./VoiceCopilot";
 import { PostCallDataSection } from "./PostCallDataSection";
+import { BusinessDetailsSection } from "./BusinessDetailsSection";
 import { FlowVariablesSection } from "./FlowVariablesSection";
 import { VariableTextarea } from "./VariableAutocompleteField";
 import { PostCallAnalysis } from "./PostCallAnalysis";
@@ -2193,6 +2194,8 @@ export function Builder({
                 )}
               </CollapsibleContent>
             </Collapsible>
+
+            <BusinessDetailsSection />
 
             <FlowVariablesSection />
 

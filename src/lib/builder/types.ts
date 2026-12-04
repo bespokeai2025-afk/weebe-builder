@@ -257,6 +257,8 @@ export interface FlowNodeData {
 export interface BuilderSettings {
   agentName: string;
   companyName?: string;
+  /** The agent's own details ({{business_name}}…), used on every call unless the call passes its own. */
+  defaultVariables?: import("./default-variables.shared").AgentDefaultVariable[];
   globalPrompt: string;
   beginMessage: string;
   model: string;

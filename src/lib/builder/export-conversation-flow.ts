@@ -1,4 +1,5 @@
 import type { Edge } from "@xyflow/react";
+import { defaultVariableValues } from "./default-variables.shared";
 import type { FlowNode } from "./store";
 import type { BuilderSettings, BuilderVariable, FlowNodeData, Transition, TransitionConditionType } from "./types";
 import { isEquationCondition } from "../voice/graph/transition-engine.shared";
@@ -142,6 +143,15 @@ export function exportAgentJson(
     ),
   };
   delete conversationFlow.__key_order;
+
+  // The agent's business details. Retell applies these on every call unless the call overrides them.
+  const defaults = defaultVariableValues(settings);
+  if (Object.keys(defaults).length) {
+    conversationFlow.default_dynamic_variables = {
+      ...((rawCf.default_dynamic_variables as Record<string, string> | undefined) ?? {}),
+      ...defaults,
+    };
+  }
 
   conversationFlow.flex_mode =
     settings.transitionFlexibility != null

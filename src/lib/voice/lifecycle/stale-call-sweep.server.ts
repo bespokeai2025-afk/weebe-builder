@@ -37,19 +37,25 @@ export interface StaleCallSweepResult {
 export async function sweepStaleNativeCalls(
   sb: SupabaseClient,
   now: number = Date.now(),
+  /** Calls known to be live on this process (their `retell_call_id`) — never closed. */
+  liveCallIds: ReadonlySet<string> = new Set(),
 ): Promise<StaleCallSweepResult> {
   const cutoff = new Date(now - STALE_AFTER_MS).toISOString();
 
   const { data: stale, error } = await sb
     .from("calls")
-    .select("id, started_at, updated_at")
+    .select("id, retell_call_id, started_at, updated_at")
     .eq("call_status", "in_progress")
     .is("provider", null)
     .lt("updated_at", cutoff);
 
   if (error) throw new Error(`stale-call-sweep select failed: ${error.message}`);
 
-  const rows = stale ?? [];
+  // A long web call never touches its row until it ends, so "not updated for a while" alone
+  // doesn't mean abandoned. Calls still live on this process are skipped.
+  const rows = (stale ?? []).filter(
+    (r: { retell_call_id?: string | null }) => !(r.retell_call_id && liveCallIds.has(r.retell_call_id)),
+  );
   if (rows.length === 0) return { checked: 0, closed: 0, callIds: [] };
 
   const ids = rows.map((r: { id: string }) => r.id);
