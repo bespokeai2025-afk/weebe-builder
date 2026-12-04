@@ -12,6 +12,7 @@
 
 import { executeToolCall, findRegisteredTool } from "../../runtime/tool-executor";
 import { createBooking, getAvailableSlots } from "../../calendar/calcom.server";
+import { availabilityWindow, bookingNotes, NEAREST_SLOT_SEARCH_DAYS, nearestSlotWindow, todayInTimezone } from "./calcom-tools.shared";
 import type { RetellTool } from "../../runtime/schema";
 import type { ToolInvocation, ToolOutcome, VariableValue, VmHooks } from "./types";
 
@@ -286,23 +287,31 @@ async function tryNativeCalcom(
 
   try {
     if (isAvailability) {
-      const start = String(record.start_date ?? record.start ?? "").trim() || isoDateOffset(0);
-      const end = String(record.end_date ?? record.end ?? "").trim() || isoDateOffset(7);
-      const slots = await getAvailableSlots(apiKey, {
-        eventTypeId,
-        // A bare date is the whole day to Cal.com; a zone-less "T00:00:00" would be read as UTC.
-        startTime: start,
-        endTime: end,
-        timeZone: timezone,
-      });
+      const today = todayInTimezone(timezone);
+      const asked = availabilityWindow(record.start_date ?? record.start, record.end_date ?? record.end, today);
+      // A bare date is the whole day to Cal.com; a zone-less "T00:00:00" would be read as UTC.
+      const search = (w: { start: string; end: string }) =>
+        getAvailableSlots(apiKey, { eventTypeId, startTime: w.start, endTime: w.end, timeZone: timezone });
+      let slots = await search(asked);
+      let widened = false;
+      // Nothing on the day(s) asked for: offer the nearest free times rather than a dead end.
+      if (slots.length === 0) {
+        const nearest = nearestSlotWindow(today);
+        if (nearest.start !== asked.start || nearest.end !== asked.end) {
+          slots = await search(nearest);
+          widened = slots.length > 0;
+        }
+      }
       const times = slots.slice(0, 8).map((s) => s.time);
       const summary =
-        times.length > 0
-          ? `Available times: ${times.join(", ")}`
-          : "No slots in that window.";
+        times.length === 0
+          ? `No free times in the next ${NEAREST_SLOT_SEARCH_DAYS} days.`
+          : widened
+            ? `Nothing free between ${asked.start} and ${asked.end}. The nearest free times: ${times.join(", ")}`
+            : `Available times: ${times.join(", ")}`;
       return {
         ok: true,
-        output: JSON.stringify({ summary, slots: times, timezone }),
+        output: JSON.stringify({ summary, slots: times, timezone, today, searched: asked, widened }),
       };
     }
 
@@ -324,7 +333,7 @@ async function tryNativeCalcom(
       email,
       phone: String(record.phone ?? "").trim() || undefined,
       timeZone: timezone,
-      notes: String(record.notes ?? "").trim() || undefined,
+      notes: bookingNotes(record.notes, record.address),
     });
     return {
       ok: true,
@@ -340,8 +349,3 @@ async function tryNativeCalcom(
   }
 }
 
-function isoDateOffset(days: number): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}

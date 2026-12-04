@@ -2517,11 +2517,15 @@ export class ConversationVm {
 
     const fromVars = this.toolArgsFromVariables(fields.map((f) => f.name));
     const instruction = String(node.instruction?.text ?? "").trim();
-    const messages = instruction
-      ? [
-          ...this.history,
-          { role: "system" as const, content: interpolateForSpeech(instruction, this.variables) },
-        ]
+    // Without today's date the model resolves "tomorrow" — or invents a day when none was named —
+    // against its own idea of today, usually in the past, and the tool searched dead dates.
+    const today = lookupRuntimeValue(this.variables, "current_date");
+    const context = [
+      instruction ? interpolateForSpeech(instruction, this.variables) : "",
+      today ? `Today is ${today}.` : "",
+    ].filter(Boolean).join("\n");
+    const messages = context
+      ? [...this.history, { role: "system" as const, content: context }]
       : this.history;
     // A structured pull-these-fields-out task, like turn extraction: the classifier models, not the
     // node's speech model (gpt-4.1 took 1.5–4 s here on every function step).
