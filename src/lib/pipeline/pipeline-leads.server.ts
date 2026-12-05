@@ -73,6 +73,10 @@ function mapLead(
     hasNotes: notedIds.has(id),
     hasDocuments: normPhone ? docsPhones.has(normPhone) : false,
     salesIntake: readSalesIntake(lead.meta),
+    createdAgentId:
+      typeof (lead.meta as Record<string, unknown> | null)?.created_agent_id === "string"
+        ? ((lead.meta as Record<string, unknown>).created_agent_id as string)
+        : null,
   };
 }
 

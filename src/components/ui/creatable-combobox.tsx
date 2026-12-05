@@ -70,7 +70,7 @@ export function CreatableCombobox(props: Single | Multi) {
             aria-invalid={props["aria-invalid"]}
             disabled={disabled}
             className={cn(
-              "flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-left text-sm",
+              "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-left text-sm",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
               "aria-[invalid=true]:border-destructive",
             )}

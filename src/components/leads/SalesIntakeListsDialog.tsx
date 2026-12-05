@@ -16,7 +16,16 @@ import { saveSalesIntakeLists } from "@/lib/leads/sales-intake.functions";
 import { cleanIntegrations, cleanList, type SalesIntakeLists } from "@/lib/leads/sales-intake.shared";
 
 type Texts = Record<
-  "industries" | "leadSources" | "teamSizes" | "needs" | "integrationKinds" | "outOfHours" | "phoneSetups" | "callAnswerers",
+  | "industries"
+  | "leadSources"
+  | "teamSizes"
+  | "needs"
+  | "integrationKinds"
+  | "outOfHours"
+  | "phoneSetups"
+  | "callAnswerers"
+  | "businessStructures"
+  | "plans",
   string
 >;
 
@@ -29,6 +38,8 @@ const toTexts = (l: SalesIntakeLists): Texts => ({
   outOfHours: l.outOfHours.join("\n"),
   phoneSetups: l.phoneSetups.join("\n"),
   callAnswerers: l.callAnswerers.join("\n"),
+  businessStructures: l.businessStructures.join("\n"),
+  plans: l.plans.join("\n"),
 });
 
 const lines = (t: string) => cleanList(t.split("\n"));
@@ -53,6 +64,8 @@ const FIELDS: Array<{ key: keyof Texts; label: string; hint: string }> = [
   { key: "phoneSetups", label: "Phone setups", hint: "One per line, e.g. Mobile, Landline, VoIP system." },
   { key: "callAnswerers", label: "Who answers calls now", hint: "One per line, e.g. Owner, Office staff, Voicemail." },
   { key: "outOfHours", label: "Out-of-hours handling", hint: "One per line, e.g. Take a message, Emergency call-outs." },
+  { key: "businessStructures", label: "Business structures", hint: "One per line, e.g. Sole trader, Partnership, Limited company." },
+  { key: "plans", label: "Your plans / packages", hint: "One per line — what you sell, e.g. Starter, Growth." },
 ];
 
 export function SalesIntakeListsDialog({
@@ -83,6 +96,8 @@ export function SalesIntakeListsDialog({
           outOfHours: lines(texts.outOfHours),
           phoneSetups: lines(texts.phoneSetups),
           callAnswerers: lines(texts.callAnswerers),
+          businessStructures: lines(texts.businessStructures),
+          plans: lines(texts.plans),
         },
       }),
     onSuccess: () => {

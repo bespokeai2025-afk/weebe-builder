@@ -22,6 +22,8 @@ export interface SalesIntakeLists {
   outOfHours: string[];
   phoneSetups: string[];
   callAnswerers: string[];
+  businessStructures: string[];
+  plans: string[];
 }
 
 export const EMPTY_SALES_INTAKE_LISTS: SalesIntakeLists = {
@@ -33,6 +35,8 @@ export const EMPTY_SALES_INTAKE_LISTS: SalesIntakeLists = {
   outOfHours: [],
   phoneSetups: [],
   callAnswerers: [],
+  businessStructures: [],
+  plans: [],
 };
 
 /** Read stored lists, tolerating anything missing or malformed. */
@@ -55,6 +59,8 @@ export function readSalesIntakeLists(raw: unknown): SalesIntakeLists {
     outOfHours: strs(r.outOfHours),
     phoneSetups: strs(r.phoneSetups),
     callAnswerers: strs(r.callAnswerers),
+    businessStructures: strs(r.businessStructures),
+    plans: strs(r.plans),
   };
 }
 
@@ -146,8 +152,13 @@ export function cleanOperations(raw: unknown): BusinessOperations {
  * would otherwise have to chase: where calls come from, whether they can be forwarded, when the
  * agent is open, where enquiries go, who signs off, and when.
  */
-export function deploymentReadiness(ops: BusinessOperations): { ready: string[]; missing: string[] } {
+export function deploymentReadiness(
+  ops: BusinessOperations,
+  pricing?: PricingDetails,
+): { ready: string[]; missing: string[] } {
   const checks: Array<[string, boolean]> = [
+    // Only checked when pricing was captured on this form — the agent needs to know what's offered.
+    ...(pricing ? ([["Services listed", pricing.services.length > 0]] as Array<[string, boolean]>) : []),
     ["Opening hours", Boolean(ops.openingHours)],
     ["Business number", Boolean(ops.businessNumber)],
     ["Call forwarding confirmed", ops.canForwardCalls === "yes"],
@@ -158,6 +169,90 @@ export function deploymentReadiness(ops: BusinessOperations): { ready: string[];
   return {
     ready: checks.filter(([, ok]) => ok).map(([label]) => label),
     missing: checks.filter(([, ok]) => !ok).map(([label]) => label),
+  };
+}
+
+/** The client's own business, as registered and run. */
+export interface BusinessDetails {
+  structure: string;
+  companyNumber: string;
+  vatRegistered: YesNoUnsure;
+  businessAddress: string;
+  yearsTrading: string;
+  locations: string;
+}
+
+export const EMPTY_BUSINESS: BusinessDetails = {
+  structure: "",
+  companyNumber: "",
+  vatRegistered: "",
+  businessAddress: "",
+  yearsTrading: "",
+  locations: "",
+};
+
+/** One of the client's services and what they charge for it — free text, in their own currency. */
+export interface ServicePrice {
+  service: string;
+  price: string;
+  notes: string;
+}
+
+/** How the client prices their work, and whether their agent may say so to callers. */
+export interface PricingDetails {
+  services: ServicePrice[];
+  notes: string;
+  agentMayQuote: YesNoUnsure;
+}
+
+export const EMPTY_PRICING: PricingDetails = { services: [], notes: "", agentMayQuote: "" };
+
+/** What we're proposing to the client. Amounts are free text, in whatever currency was quoted. */
+export interface Proposal {
+  plan: string;
+  monthlyPrice: string;
+  setupFee: string;
+  contractLength: string;
+}
+
+export const EMPTY_PROPOSAL: Proposal = { plan: "", monthlyPrice: "", setupFee: "", contractLength: "" };
+
+const oneLine = (v: unknown, max = 300) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, max) : "");
+const yesNo = (v: unknown): YesNoUnsure => (typeof v === "string" && YES_NO.has(v.trim()) ? (v.trim() as YesNoUnsure) : "");
+
+export function cleanBusiness(raw: unknown): BusinessDetails {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    structure: oneLine(r.structure, 120),
+    companyNumber: oneLine(r.companyNumber, 40),
+    vatRegistered: yesNo(r.vatRegistered),
+    businessAddress: oneLine(r.businessAddress, 400),
+    yearsTrading: oneLine(r.yearsTrading, 20).replace(/[^\d.]/g, ""),
+    locations: oneLine(r.locations, 20).replace(/[^\d]/g, ""),
+  };
+}
+
+/** Services with a name, de-duplicated by name (last price wins). */
+export function cleanPricing(raw: unknown): PricingDetails {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const byName = new Map<string, ServicePrice>();
+  for (const item of Array.isArray(r.services) ? r.services : []) {
+    if (!item || typeof item !== "object") continue;
+    const it = item as Record<string, unknown>;
+    const service = oneLine(it.service, 200);
+    if (!service) continue;
+    byName.set(service.toLowerCase(), { service, price: oneLine(it.price, 120), notes: oneLine(it.notes, 300) });
+  }
+  return { services: [...byName.values()], notes: oneLine(r.notes, 1000), agentMayQuote: yesNo(r.agentMayQuote) };
+}
+
+export function cleanProposal(raw: unknown): Proposal {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    plan: oneLine(r.plan, 120),
+    monthlyPrice: oneLine(r.monthlyPrice, 60),
+    setupFee: oneLine(r.setupFee, 60),
+    contractLength: oneLine(r.contractLength, 60),
   };
 }
 
@@ -173,6 +268,9 @@ export interface SalesIntake {
   /** YYYY-MM-DD */
   followUpDate: string | null;
   operations: BusinessOperations;
+  business: BusinessDetails;
+  pricing: PricingDetails;
+  proposal: Proposal;
 }
 
 /** What the Add Lead form holds while it is being filled in. */
@@ -193,6 +291,9 @@ export interface SalesLeadDraft {
   stage: StartingStage;
   notes: string;
   operations: BusinessOperations;
+  business: BusinessDetails;
+  pricing: PricingDetails;
+  proposal: Proposal;
 }
 
 export function emptySalesLeadDraft(agent: SalesAgentRef | null = null): SalesLeadDraft {
@@ -213,6 +314,9 @@ export function emptySalesLeadDraft(agent: SalesAgentRef | null = null): SalesLe
     stage: "lead",
     notes: "",
     operations: { ...EMPTY_OPERATIONS },
+    business: { ...EMPTY_BUSINESS },
+    pricing: { ...EMPTY_PRICING, services: [] },
+    proposal: { ...EMPTY_PROPOSAL },
   };
 }
 
@@ -285,6 +389,9 @@ export function salesIntakeFromDraft(d: SalesLeadDraft): SalesIntake {
     nextStep: orNull(d.nextStep),
     followUpDate: orNull(d.followUpDate),
     operations: cleanOperations(d.operations),
+    business: cleanBusiness(d.business),
+    pricing: cleanPricing(d.pricing),
+    proposal: cleanProposal(d.proposal),
   };
 }
 
@@ -313,6 +420,9 @@ export function readSalesIntake(meta: unknown): SalesIntake | null {
     nextStep: str(raw.nextStep),
     followUpDate: str(raw.followUpDate),
     operations: cleanOperations(raw.operations),
+    business: cleanBusiness(raw.business),
+    pricing: cleanPricing(raw.pricing),
+    proposal: cleanProposal(raw.proposal),
   };
 }
 
@@ -336,6 +446,8 @@ export function mergeIntegrationKinds(base: IntegrationNeed[], used: Integration
 }
 
 export interface SalesIntakeOptions {
+  businessStructures: string[];
+  plans: string[];
   outOfHours: string[];
   phoneSetups: string[];
   callAnswerers: string[];
@@ -383,6 +495,8 @@ export function buildSalesIntakeOptions(
     outOfHours: mergeOptions(lists.outOfHours, usedIntakes.map((i) => i.operations.outOfHours)),
     phoneSetups: mergeOptions(lists.phoneSetups, usedIntakes.map((i) => i.operations.phoneSetup)),
     callAnswerers: mergeOptions(lists.callAnswerers, usedIntakes.map((i) => i.operations.callAnswerer)),
+    businessStructures: mergeOptions(lists.businessStructures, usedIntakes.map((i) => i.business.structure)),
+    plans: mergeOptions(lists.plans, usedIntakes.map((i) => i.proposal.plan)),
     lists,
     salesAgents: agents,
     me,
@@ -421,5 +535,20 @@ export function salesIntakeAsText(i: SalesIntake): string {
   add("Google Business Profile", o.googleProfile);
   add("Decision maker", yn(o.decisionMaker));
   add("Target go-live", o.goLiveDate);
+  const b = i.business;
+  add("Business structure", b.structure);
+  add("Company number", b.companyNumber);
+  add("VAT registered", yn(b.vatRegistered));
+  add("Business address", b.businessAddress);
+  add("Years trading", b.yearsTrading);
+  add("Locations", b.locations);
+  for (const sp of i.pricing.services) add(`Price — ${sp.service}`, [sp.price, sp.notes].filter(Boolean).join(" · ") || "not given");
+  add("Pricing notes", i.pricing.notes);
+  add("Agent may quote prices", yn(i.pricing.agentMayQuote));
+  const pr = i.proposal;
+  add("Proposed plan", pr.plan);
+  add("Monthly price", pr.monthlyPrice);
+  add("Set-up fee", pr.setupFee);
+  add("Contract length", pr.contractLength);
   return lines.join("\n");
 }

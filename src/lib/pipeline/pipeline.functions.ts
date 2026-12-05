@@ -54,6 +54,8 @@ export type PipelineLead = {
   hasDocuments: boolean;
   /** Details recorded when the lead was added by hand (Add Lead form). */
   salesIntake?: SalesIntake | null;
+  /** The agent created from this lead ("Create agent from this lead"), if any. */
+  createdAgentId?: string | null;
 };
 
 function normWbahBookingStatus(status: string | null | undefined): string {

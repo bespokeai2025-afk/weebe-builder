@@ -38,6 +38,26 @@ export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
       ["Target go-live", o.goLiveDate],
     ] as Array<[string, string]>
   ).filter(([, v]) => v);
+  const b = intake.business;
+  const businessRows = (
+    [
+      ["Structure", b.structure],
+      ["Company number", b.companyNumber],
+      ["VAT / tax registered", yn(b.vatRegistered)],
+      ["Address", b.businessAddress],
+      ["Years trading", b.yearsTrading],
+      ["Locations", b.locations],
+    ] as Array<[string, string]>
+  ).filter(([, v]) => v);
+  const p = intake.proposal;
+  const proposalRows = (
+    [
+      ["Plan", p.plan],
+      ["Monthly", p.monthlyPrice],
+      ["Set-up fee", p.setupFee],
+      ["Contract", p.contractLength],
+    ] as Array<[string, string]>
+  ).filter(([, v]) => v);
   return (
     <div className="space-y-3 text-xs">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
@@ -78,7 +98,32 @@ export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
         </div>
       )}
 
-      <ReadinessBar operations={intake.operations} />
+      {businessRows.length > 0 && <Rows title="Business details" rows={businessRows} />}
+
+      {(intake.pricing.services.length > 0 || intake.pricing.notes || intake.pricing.agentMayQuote) && (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">Services & prices</p>
+          {intake.pricing.services.length > 0 && (
+            <ul className="divide-y rounded-md border">
+              {intake.pricing.services.map((sp) => (
+                <li key={sp.service} className="flex flex-wrap items-baseline justify-between gap-x-3 px-2 py-1.5">
+                  <span className="font-medium text-foreground">{sp.service}</span>
+                  <span className="tabular-nums text-foreground">{sp.price || "—"}</span>
+                  {sp.notes && <span className="w-full text-muted-foreground">{sp.notes}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {intake.pricing.notes && <p className="text-foreground">{intake.pricing.notes}</p>}
+          {intake.pricing.agentMayQuote && (
+            <p className="text-muted-foreground">Agent may tell callers prices: {yn(intake.pricing.agentMayQuote)}</p>
+          )}
+        </div>
+      )}
+
+      {proposalRows.length > 0 && <Rows title="Our proposal" rows={proposalRows} />}
+
+      <ReadinessBar operations={intake.operations} pricing={intake.pricing} />
 
       {intake.integrations.length > 0 && (
         <div className="space-y-1">
@@ -93,6 +138,22 @@ export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+function Rows({ title, rows }: { title: string; rows: Array<[string, string]> }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-muted-foreground">{title}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="break-words text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

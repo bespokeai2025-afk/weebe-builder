@@ -197,3 +197,59 @@ describe("how the client operates", () => {
     expect(opts.outOfHours).toEqual([]);
   });
 });
+
+import { cleanBusiness, cleanPricing, cleanProposal, EMPTY_BUSINESS, EMPTY_PRICING, EMPTY_PROPOSAL } from "@/lib/leads/sales-intake.shared";
+
+describe("business details, services & prices, and our proposal", () => {
+  it("cleans business details: numbers stay numbers, yes/no only from the known answers", () => {
+    expect(cleanBusiness({ structure: " Limited company ", yearsTrading: "about 8 years", locations: "2 vans", vatRegistered: "y" })).toEqual({
+      ...EMPTY_BUSINESS,
+      structure: "Limited company",
+      yearsTrading: "8",
+      locations: "2",
+    });
+  });
+
+  it("keeps each service once, drops blank rows, and keeps prices as typed — any currency", () => {
+    expect(
+      cleanPricing({
+        services: [
+          { service: "Boiler service", price: "£80", notes: "" },
+          { service: "", price: "£10" },
+          { service: "Rewire", price: "from ₹40,000", notes: "3-bed house" },
+          { service: "boiler service", price: "£85", notes: "inc. VAT" },
+        ],
+        notes: "Free quotes",
+        agentMayQuote: "no",
+      }),
+    ).toEqual({
+      services: [
+        { service: "boiler service", price: "£85", notes: "inc. VAT" },
+        { service: "Rewire", price: "from ₹40,000", notes: "3-bed house" },
+      ],
+      notes: "Free quotes",
+      agentMayQuote: "no",
+    });
+  });
+
+  it("counts services towards being ready to deploy when pricing was captured", () => {
+    expect(deploymentReadiness(EMPTY_OPERATIONS, EMPTY_PRICING).missing).toContain("Services listed");
+    expect(deploymentReadiness(EMPTY_OPERATIONS, cleanPricing({ services: [{ service: "Tiling" }] })).ready).toEqual(["Services listed"]);
+    expect(deploymentReadiness(EMPTY_OPERATIONS).missing).not.toContain("Services listed");
+  });
+
+  it("is saved with the lead and read back, and old leads read as empty", () => {
+    const d = filled({
+      business: { ...EMPTY_BUSINESS, companyNumber: "01234567" },
+      pricing: { services: [{ service: "Skim", price: "£250", notes: "per room" }], notes: "", agentMayQuote: "yes" },
+      proposal: { ...EMPTY_PROPOSAL, plan: "Growth", monthlyPrice: "£199" },
+    });
+    const intake = salesIntakeFromDraft(d);
+    const back = readSalesIntake({ sales_intake: JSON.parse(JSON.stringify(intake)) });
+    expect(back?.pricing.services).toEqual([{ service: "Skim", price: "£250", notes: "per room" }]);
+    expect(back?.proposal).toEqual(cleanProposal({ plan: "Growth", monthlyPrice: "£199" }));
+    expect(salesIntakeAsText(intake)).toContain("Price — Skim: £250 · per room");
+    const old = readSalesIntake({ sales_intake: { industry: "Retail" } });
+    expect([old?.business, old?.pricing, old?.proposal]).toEqual([EMPTY_BUSINESS, EMPTY_PRICING, EMPTY_PROPOSAL]);
+  });
+});

@@ -57,6 +57,26 @@ const draftSchema = z.object({
       goLiveDate: text(10),
     })
     .default({}),
+  business: z
+    .object({
+      structure: text(120),
+      companyNumber: text(40),
+      vatRegistered: z.enum(["yes", "no", "not_sure", ""]).default(""),
+      businessAddress: text(400),
+      yearsTrading: text(20),
+      locations: text(20),
+    })
+    .default({}),
+  pricing: z
+    .object({
+      services: z.array(z.object({ service: text(200), price: text(120), notes: text(300) })).max(100).default([]),
+      notes: text(1000),
+      agentMayQuote: z.enum(["yes", "no", "not_sure", ""]).default(""),
+    })
+    .default({}),
+  proposal: z
+    .object({ plan: text(120), monthlyPrice: text(60), setupFee: text(60), contractLength: text(60) })
+    .default({}),
 });
 
 export const createSalesLead = createServerFn({ method: "POST" })
@@ -91,6 +111,8 @@ export const saveSalesIntakeLists = createServerFn({ method: "POST" })
         outOfHours: z.array(z.string().max(200)).max(50).default([]),
         phoneSetups: z.array(z.string().max(120)).max(50).default([]),
         callAnswerers: z.array(z.string().max(120)).max(50).default([]),
+        businessStructures: z.array(z.string().max(120)).max(50).default([]),
+        plans: z.array(z.string().max(120)).max(50).default([]),
       })
       .parse(input),
   )
