@@ -15,7 +15,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { saveSalesIntakeLists } from "@/lib/leads/sales-intake.functions";
 import { cleanIntegrations, cleanList, type SalesIntakeLists } from "@/lib/leads/sales-intake.shared";
 
-type Texts = Record<"industries" | "leadSources" | "teamSizes" | "needs" | "integrationKinds", string>;
+type Texts = Record<
+  "industries" | "leadSources" | "teamSizes" | "needs" | "integrationKinds" | "outOfHours" | "phoneSetups" | "callAnswerers",
+  string
+>;
 
 const toTexts = (l: SalesIntakeLists): Texts => ({
   industries: l.industries.join("\n"),
@@ -23,6 +26,9 @@ const toTexts = (l: SalesIntakeLists): Texts => ({
   teamSizes: l.teamSizes.join("\n"),
   needs: l.needs.join("\n"),
   integrationKinds: l.integrationKinds.map((k) => (k.tools.length ? `${k.kind}: ${k.tools.join(", ")}` : k.kind)).join("\n"),
+  outOfHours: l.outOfHours.join("\n"),
+  phoneSetups: l.phoneSetups.join("\n"),
+  callAnswerers: l.callAnswerers.join("\n"),
 });
 
 const lines = (t: string) => cleanList(t.split("\n"));
@@ -44,6 +50,9 @@ const FIELDS: Array<{ key: keyof Texts; label: string; hint: string }> = [
   { key: "teamSizes", label: "Team sizes", hint: "One per line, in the order to show them." },
   { key: "needs", label: "What clients need", hint: "One per line." },
   { key: "integrationKinds", label: "Integrations", hint: "One type per line, with its tools after a colon: Calendar: Google Calendar, Outlook" },
+  { key: "phoneSetups", label: "Phone setups", hint: "One per line, e.g. Mobile, Landline, VoIP system." },
+  { key: "callAnswerers", label: "Who answers calls now", hint: "One per line, e.g. Owner, Office staff, Voicemail." },
+  { key: "outOfHours", label: "Out-of-hours handling", hint: "One per line, e.g. Take a message, Emergency call-outs." },
 ];
 
 export function SalesIntakeListsDialog({
@@ -71,6 +80,9 @@ export function SalesIntakeListsDialog({
           teamSizes: lines(texts.teamSizes),
           needs: lines(texts.needs),
           integrationKinds: parseIntegrationLines(texts.integrationKinds),
+          outOfHours: lines(texts.outOfHours),
+          phoneSetups: lines(texts.phoneSetups),
+          callAnswerers: lines(texts.callAnswerers),
         },
       }),
     onSuccess: () => {

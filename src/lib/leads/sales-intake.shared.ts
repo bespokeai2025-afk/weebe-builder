@@ -19,6 +19,9 @@ export interface SalesIntakeLists {
   teamSizes: string[];
   needs: string[];
   integrationKinds: IntegrationNeed[];
+  outOfHours: string[];
+  phoneSetups: string[];
+  callAnswerers: string[];
 }
 
 export const EMPTY_SALES_INTAKE_LISTS: SalesIntakeLists = {
@@ -27,6 +30,9 @@ export const EMPTY_SALES_INTAKE_LISTS: SalesIntakeLists = {
   teamSizes: [],
   needs: [],
   integrationKinds: [],
+  outOfHours: [],
+  phoneSetups: [],
+  callAnswerers: [],
 };
 
 /** Read stored lists, tolerating anything missing or malformed. */
@@ -46,6 +52,9 @@ export function readSalesIntakeLists(raw: unknown): SalesIntakeLists {
     teamSizes: strs(r.teamSizes),
     needs: strs(r.needs),
     integrationKinds: kinds,
+    outOfHours: strs(r.outOfHours),
+    phoneSetups: strs(r.phoneSetups),
+    callAnswerers: strs(r.callAnswerers),
   };
 }
 
@@ -64,6 +73,94 @@ export interface IntegrationNeed {
   tools: string[];
 }
 
+export type YesNoUnsure = "yes" | "no" | "not_sure" | "";
+
+/** How the client's business runs day to day — what's needed to configure and switch on their agent. */
+export interface BusinessOperations {
+  openingHours: string;
+  outOfHours: string;
+  businessNumber: string;
+  phoneSetup: string;
+  canForwardCalls: YesNoUnsure;
+  callAnswerer: string;
+  callsPerWeek: string;
+  missedCallsPerWeek: string;
+  transferNumber: string;
+  enquiryContact: string;
+  appointmentLength: string;
+  website: string;
+  googleProfile: string;
+  decisionMaker: YesNoUnsure;
+  /** YYYY-MM-DD */
+  goLiveDate: string;
+}
+
+export const EMPTY_OPERATIONS: BusinessOperations = {
+  openingHours: "",
+  outOfHours: "",
+  businessNumber: "",
+  phoneSetup: "",
+  canForwardCalls: "",
+  callAnswerer: "",
+  callsPerWeek: "",
+  missedCallsPerWeek: "",
+  transferNumber: "",
+  enquiryContact: "",
+  appointmentLength: "",
+  website: "",
+  googleProfile: "",
+  decisionMaker: "",
+  goLiveDate: "",
+};
+
+const YES_NO = new Set(["yes", "no", "not_sure"]);
+
+/** Trimmed, with unknown answers dropped and counts kept to digits. */
+export function cleanOperations(raw: unknown): BusinessOperations {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const str = (k: keyof BusinessOperations) => (typeof r[k] === "string" ? (r[k] as string).trim().replace(/\s+/g, " ") : "");
+  const yn = (k: keyof BusinessOperations): YesNoUnsure => (YES_NO.has(str(k)) ? (str(k) as YesNoUnsure) : "");
+  const count = (k: keyof BusinessOperations) => str(k).replace(/[^\d]/g, "").slice(0, 7);
+  const date = str("goLiveDate");
+  return {
+    openingHours: str("openingHours"),
+    outOfHours: str("outOfHours"),
+    businessNumber: str("businessNumber"),
+    phoneSetup: str("phoneSetup"),
+    canForwardCalls: yn("canForwardCalls"),
+    callAnswerer: str("callAnswerer"),
+    callsPerWeek: count("callsPerWeek"),
+    missedCallsPerWeek: count("missedCallsPerWeek"),
+    transferNumber: str("transferNumber"),
+    enquiryContact: str("enquiryContact"),
+    appointmentLength: str("appointmentLength"),
+    website: str("website"),
+    googleProfile: str("googleProfile"),
+    decisionMaker: yn("decisionMaker"),
+    goLiveDate: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "",
+  };
+}
+
+/**
+ * What still stands between this client and a live agent. Each item is something onboarding
+ * would otherwise have to chase: where calls come from, whether they can be forwarded, when the
+ * agent is open, where enquiries go, who signs off, and when.
+ */
+export function deploymentReadiness(ops: BusinessOperations): { ready: string[]; missing: string[] } {
+  const checks: Array<[string, boolean]> = [
+    ["Opening hours", Boolean(ops.openingHours)],
+    ["Business number", Boolean(ops.businessNumber)],
+    ["Call forwarding confirmed", ops.canForwardCalls === "yes"],
+    ["Where to send enquiries", Boolean(ops.enquiryContact)],
+    ["Decision maker on board", ops.decisionMaker === "yes"],
+    ["Go-live date", Boolean(ops.goLiveDate)],
+  ];
+  return {
+    ready: checks.filter(([, ok]) => ok).map(([label]) => label),
+    missing: checks.filter(([, ok]) => !ok).map(([label]) => label),
+  };
+}
+
 export interface SalesIntake {
   industry: string;
   leadSource: string;
@@ -75,6 +172,7 @@ export interface SalesIntake {
   nextStep: string | null;
   /** YYYY-MM-DD */
   followUpDate: string | null;
+  operations: BusinessOperations;
 }
 
 /** What the Add Lead form holds while it is being filled in. */
@@ -94,6 +192,7 @@ export interface SalesLeadDraft {
   followUpDate: string;
   stage: StartingStage;
   notes: string;
+  operations: BusinessOperations;
 }
 
 export function emptySalesLeadDraft(agent: SalesAgentRef | null = null): SalesLeadDraft {
@@ -113,6 +212,7 @@ export function emptySalesLeadDraft(agent: SalesAgentRef | null = null): SalesLe
     followUpDate: "",
     stage: "lead",
     notes: "",
+    operations: { ...EMPTY_OPERATIONS },
   };
 }
 
@@ -139,6 +239,10 @@ export function invalidSalesLeadFields(d: SalesLeadDraft): string[] {
   const bad: string[] = [];
   if (t(d.email) && !EMAIL_RE.test(t(d.email))) bad.push("Email");
   if (t(d.followUpDate) && !DATE_RE.test(t(d.followUpDate))) bad.push("Follow-up date");
+  const ops = d.operations ?? EMPTY_OPERATIONS;
+  if (t(ops.goLiveDate) && !DATE_RE.test(t(ops.goLiveDate))) bad.push("Go-live date");
+  if (t(ops.callsPerWeek) && !/^\d+$/.test(t(ops.callsPerWeek))) bad.push("Calls per week");
+  if (t(ops.missedCallsPerWeek) && !/^\d+$/.test(t(ops.missedCallsPerWeek))) bad.push("Missed calls per week");
   return bad;
 }
 
@@ -180,6 +284,7 @@ export function salesIntakeFromDraft(d: SalesLeadDraft): SalesIntake {
     needs: cleanList(d.needs),
     nextStep: orNull(d.nextStep),
     followUpDate: orNull(d.followUpDate),
+    operations: cleanOperations(d.operations),
   };
 }
 
@@ -207,6 +312,7 @@ export function readSalesIntake(meta: unknown): SalesIntake | null {
     needs: strs(raw.needs),
     nextStep: str(raw.nextStep),
     followUpDate: str(raw.followUpDate),
+    operations: cleanOperations(raw.operations),
   };
 }
 
@@ -230,6 +336,9 @@ export function mergeIntegrationKinds(base: IntegrationNeed[], used: Integration
 }
 
 export interface SalesIntakeOptions {
+  outOfHours: string[];
+  phoneSetups: string[];
+  callAnswerers: string[];
   industries: string[];
   leadSources: string[];
   teamSizes: string[];
@@ -271,6 +380,9 @@ export function buildSalesIntakeOptions(
     teamSizes: mergeOptions(lists.teamSizes, usedIntakes.map((i) => i.teamSize)),
     needs: mergeOptions(lists.needs, usedIntakes.flatMap((i) => i.needs)),
     integrationKinds: mergeIntegrationKinds(lists.integrationKinds, usedIntakes.flatMap((i) => i.integrations)),
+    outOfHours: mergeOptions(lists.outOfHours, usedIntakes.map((i) => i.operations.outOfHours)),
+    phoneSetups: mergeOptions(lists.phoneSetups, usedIntakes.map((i) => i.operations.phoneSetup)),
+    callAnswerers: mergeOptions(lists.callAnswerers, usedIntakes.map((i) => i.operations.callAnswerer)),
     lists,
     salesAgents: agents,
     me,
@@ -292,5 +404,22 @@ export function salesIntakeAsText(i: SalesIntake): string {
   for (const g of i.integrations) add(`Integration — ${g.kind}`, g.tools.length ? g.tools.join(", ") : "Yes, tool not known yet");
   add("Next step", i.nextStep);
   add("Follow up on", i.followUpDate);
+  const o = i.operations;
+  const yn = (v: YesNoUnsure) => (v === "yes" ? "Yes" : v === "no" ? "No" : v === "not_sure" ? "Not sure" : "");
+  add("Opening hours", o.openingHours);
+  add("Out of hours", o.outOfHours);
+  add("Business number", o.businessNumber);
+  add("Phone setup", o.phoneSetup);
+  add("Can forward calls", yn(o.canForwardCalls));
+  add("Answers calls now", o.callAnswerer);
+  add("Calls per week", o.callsPerWeek);
+  add("Missed calls per week", o.missedCallsPerWeek);
+  add("Urgent transfer number", o.transferNumber);
+  add("Send enquiries to", o.enquiryContact);
+  add("Appointment length", o.appointmentLength);
+  add("Website", o.website);
+  add("Google Business Profile", o.googleProfile);
+  add("Decision maker", yn(o.decisionMaker));
+  add("Target go-live", o.goLiveDate);
   return lines.join("\n");
 }

@@ -1,5 +1,6 @@
 /** The details recorded on the Add Lead form, shown read-only on the lead. */
 import type { SalesIntake } from "@/lib/leads/sales-intake.shared";
+import { ReadinessBar } from "@/components/leads/ReadinessBar";
 
 export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
   const rows: Array<[string, string | null]> = [
@@ -16,6 +17,27 @@ export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
         : null,
     ],
   ];
+  const o = intake.operations;
+  const yn = (v: string) => (v === "yes" ? "Yes" : v === "no" ? "No" : v === "not_sure" ? "Not sure" : "");
+  const operationRows = (
+    [
+      ["Opening hours", o.openingHours],
+      ["Out of hours", o.outOfHours],
+      ["Business number", o.businessNumber],
+      ["Phone setup", o.phoneSetup],
+      ["Can forward calls", yn(o.canForwardCalls)],
+      ["Answers calls now", o.callAnswerer],
+      ["Calls / week", o.callsPerWeek],
+      ["Missed / week", o.missedCallsPerWeek],
+      ["Urgent transfers to", o.transferNumber],
+      ["Send enquiries to", o.enquiryContact],
+      ["Appointment length", o.appointmentLength],
+      ["Website", o.website],
+      ["Google profile", o.googleProfile],
+      ["Decision maker", yn(o.decisionMaker)],
+      ["Target go-live", o.goLiveDate],
+    ] as Array<[string, string]>
+  ).filter(([, v]) => v);
   return (
     <div className="space-y-3 text-xs">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
@@ -41,6 +63,22 @@ export function SalesIntakeDetails({ intake }: { intake: SalesIntake }) {
           </div>
         </div>
       )}
+
+      {operationRows.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">How they operate</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+            {operationRows.map(([label, value]) => (
+              <div key={label} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="break-words text-foreground">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      <ReadinessBar operations={intake.operations} />
 
       {intake.integrations.length > 0 && (
         <div className="space-y-1">

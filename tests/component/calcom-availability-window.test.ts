@@ -44,7 +44,7 @@ describe("booking notes", () => {
   });
 });
 
-import { bookingPhone, isCalcomPhoneRejection } from "@/lib/voice/graph/calcom-tools.shared";
+import { bookingPhone, isCalcomPhoneRejection, isCalcomPhoneRequired } from "@/lib/voice/graph/calcom-tools.shared";
 import { parseEquationGroup, evaluateEquationGroup } from "@/lib/voice/graph/equations.shared";
 
 describe("the phone sent to Cal.com", () => {
@@ -55,11 +55,24 @@ describe("the phone sent to Cal.com", () => {
     expect(bookingPhone("09964 919000", "91")).toBe("+919964919000");
   });
 
-  it("is left off when it could be any country, or isn't a number — Cal.com would reject the booking", () => {
-    expect(bookingPhone("9964919000")).toBeUndefined();
+  it("reads bare digits with the agent's calling code, or as already international when they start with it", () => {
+    expect(bookingPhone("9964919000", "91")).toBe("+919964919000");
+    expect(bookingPhone("919964919000", "91")).toBe("+919964919000");
+    expect(bookingPhone("447700900123")).toBe("+447700900123");
+    expect(bookingPhone("7700900123")).toBe("+447700900123");
+  });
+
+  it("is left off when it isn't a number at all", () => {
     expect(bookingPhone("call me")).toBeUndefined();
     expect(bookingPhone("+12")).toBeUndefined();
     expect(bookingPhone("")).toBeUndefined();
+  });
+
+  it("tells a required phone apart from an invalid optional one", () => {
+    expect(
+      isCalcomPhoneRequired('Missing attendee phone number - it is required by the event type. Pass it as "attendee.phoneNumber"'),
+    ).toBe(true);
+    expect(isCalcomPhoneRequired("responses - {smsReminderNumber}invalid_number")).toBe(false);
   });
 
   it("recognises Cal.com refusing a booking over the phone field", () => {

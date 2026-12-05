@@ -38,6 +38,25 @@ const draftSchema = z.object({
   followUpDate: text(10),
   stage: z.enum(STARTING_STAGES).default("lead"),
   notes: text(5000),
+  operations: z
+    .object({
+      openingHours: text(300),
+      outOfHours: text(200),
+      businessNumber: text(40),
+      phoneSetup: text(120),
+      canForwardCalls: z.enum(["yes", "no", "not_sure", ""]).default(""),
+      callAnswerer: text(120),
+      callsPerWeek: text(10),
+      missedCallsPerWeek: text(10),
+      transferNumber: text(40),
+      enquiryContact: text(254),
+      appointmentLength: text(60),
+      website: text(300),
+      googleProfile: text(500),
+      decisionMaker: z.enum(["yes", "no", "not_sure", ""]).default(""),
+      goLiveDate: text(10),
+    })
+    .default({}),
 });
 
 export const createSalesLead = createServerFn({ method: "POST" })
@@ -69,6 +88,9 @@ export const saveSalesIntakeLists = createServerFn({ method: "POST" })
         integrationKinds: z
           .array(z.object({ kind: z.string().max(120), tools: z.array(z.string().max(120)).max(100) }))
           .max(100),
+        outOfHours: z.array(z.string().max(200)).max(50).default([]),
+        phoneSetups: z.array(z.string().max(120)).max(50).default([]),
+        callAnswerers: z.array(z.string().max(120)).max(50).default([]),
       })
       .parse(input),
   )

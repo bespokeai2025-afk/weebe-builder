@@ -5,6 +5,7 @@ import type { FlowNode } from "@/lib/builder/types";
 import { loadFlowFromAgent } from "@/lib/voice/graph/load";
 import { CALCOM_TOOL_PARAMETERS, withCalcomTools } from "@/lib/voice/graph/calcom-tools.shared";
 import { createVmHooks } from "@/lib/voice/graph/tools";
+import { todayInTimezone } from "@/lib/voice/graph/calcom-tools.shared";
 import {
   CALCOM_API_VERSIONS,
   cancelBooking,
@@ -58,18 +59,23 @@ describe("Cal.com steps on a WEBEE Native call", () => {
     });
 
     // And the call engine now asks Cal.com for slots.
-    const calls = mockCal({ status: "success", data: { "2026-12-04": [{ start: "2026-12-04T09:00:00.000Z" }] } });
+    // Days relative to today: the diary check never searches the past.
+    const day = todayInTimezone("Europe/London");
+    const next = new Date(`${day}T12:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    const nextDay = next.toISOString().slice(0, 10);
+    const calls = mockCal({ status: "success", data: { [day]: [{ start: `${day}T09:00:00.000Z` }] } });
     const out = await createVmHooks({ tools }).executeTool({
       toolId: "check_availability",
       toolName: "check_availability_cal",
       toolType: "local",
-      args: { start_date: "2026-12-04", end_date: "2026-12-05" },
+      args: { start_date: day, end_date: nextDay },
       variables: {},
     });
     expect(out.ok).toBe(true);
-    expect(JSON.parse(out.output).slots).toEqual(["2026-12-04T09:00:00.000Z"]);
+    expect(JSON.parse(out.output).slots).toEqual([`${day}T09:00:00.000Z`]);
     expect(calls[0]!.url.pathname).toBe("/v2/slots");
-    expect(Object.fromEntries(calls[0]!.url.searchParams)).toMatchObject({ eventTypeId: "42", start: "2026-12-04", end: "2026-12-05", timeZone: "Europe/London" });
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toMatchObject({ eventTypeId: "42", start: day, end: nextDay, timeZone: "Europe/London" });
     expect(header(calls[0]!, "Authorization")).toBe("Bearer cal_live_node");
   });
 

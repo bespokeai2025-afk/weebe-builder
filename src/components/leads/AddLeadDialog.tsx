@@ -21,9 +21,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { createSalesLead, getSalesIntakeOptions } from "@/lib/leads/sales-intake.functions";
 import { SalesIntakeListsDialog } from "@/components/leads/SalesIntakeListsDialog";
+import { ReadinessBar } from "@/components/leads/ReadinessBar";
 import {
   STARTING_STAGES,
   emptySalesLeadDraft,
+  type BusinessOperations,
+  type YesNoUnsure,
   invalidSalesLeadFields,
   missingSalesLeadFields,
   type IntegrationNeed,
@@ -60,6 +63,8 @@ export function AddLeadDialog({
   const [triedSubmit, setTriedSubmit] = useState(false);
   const [duplicate, setDuplicate] = useState<Duplicate | null>(null);
   const [listsOpen, setListsOpen] = useState(false);
+  const setOp = <K extends keyof BusinessOperations>(key: K, value: BusinessOperations[K]) =>
+    setDraft((d) => ({ ...d, operations: { ...d.operations, [key]: value } }));
   const set = <K extends keyof SalesLeadDraft>(key: K, value: SalesLeadDraft[K]) => {
     setDraft((d) => ({ ...d, [key]: value }));
     if (key === "phone" || key === "email") setDuplicate(null);
@@ -270,6 +275,60 @@ export function AddLeadDialog({
             </div>
           </FormSection>
 
+          <FormSection title="How they operate">
+            <Field label="Opening hours">
+              <Input id="al-hours" value={draft.operations.openingHours} onChange={(e) => setOp("openingHours", e.target.value)} placeholder="e.g. Mon–Fri 8–5, Sat 9–1" className="h-8 text-sm" />
+            </Field>
+            <Field label="Out-of-hours calls">
+              <CreatableCombobox id="al-ooh" noun="option" options={options?.outOfHours ?? []} value={draft.operations.outOfHours} onChange={(v) => setOp("outOfHours", v)} placeholder="What should happen after hours?" />
+            </Field>
+            <Field label="Main business number" hint="The number their customers call today.">
+              <Input id="al-bizphone" type="tel" value={draft.operations.businessNumber} onChange={(e) => setOp("businessNumber", e.target.value)} placeholder="Business phone number" className="h-8 text-sm" />
+            </Field>
+            <Field label="Phone setup">
+              <CreatableCombobox id="al-phonesetup" noun="phone setup" options={options?.phoneSetups ?? []} value={draft.operations.phoneSetup} onChange={(v) => setOp("phoneSetup", v)} placeholder="Mobile, landline, VoIP…" />
+            </Field>
+            <Field label="Can they forward calls to us?" hint="If not, they'll need a new number.">
+              <YesNoSelect id="al-forward" value={draft.operations.canForwardCalls} onChange={(v) => setOp("canForwardCalls", v)} />
+            </Field>
+            <Field label="Who answers calls now">
+              <CreatableCombobox id="al-answerer" noun="option" options={options?.callAnswerers ?? []} value={draft.operations.callAnswerer} onChange={(v) => setOp("callAnswerer", v)} placeholder="Owner, office staff, voicemail…" />
+            </Field>
+            <Field label="Calls per week" invalid={flag("Calls per week")}>
+              <Input id="al-calls" inputMode="numeric" value={draft.operations.callsPerWeek} onChange={(e) => setOp("callsPerWeek", e.target.value)} placeholder="Roughly" className="h-8 text-sm" />
+            </Field>
+            <Field label="Missed calls per week" invalid={flag("Missed calls per week")}>
+              <Input id="al-missed" inputMode="numeric" value={draft.operations.missedCallsPerWeek} onChange={(e) => setOp("missedCallsPerWeek", e.target.value)} placeholder="Roughly" className="h-8 text-sm" />
+            </Field>
+            <Field label="Number for urgent transfers">
+              <Input id="al-transfer" type="tel" value={draft.operations.transferNumber} onChange={(e) => setOp("transferNumber", e.target.value)} placeholder="Who takes urgent calls" className="h-8 text-sm" />
+            </Field>
+            <Field label="Send new enquiries to">
+              <Input id="al-notify" value={draft.operations.enquiryContact} onChange={(e) => setOp("enquiryContact", e.target.value)} placeholder="Email or mobile" className="h-8 text-sm" />
+            </Field>
+            <Field label="Typical appointment length">
+              <Input id="al-apptlen" value={draft.operations.appointmentLength} onChange={(e) => setOp("appointmentLength", e.target.value)} placeholder="e.g. 30 minutes" className="h-8 text-sm" />
+            </Field>
+            <Field label="Website">
+              <Input id="al-web" value={draft.operations.website} onChange={(e) => setOp("website", e.target.value)} placeholder="https://" className="h-8 text-sm" />
+            </Field>
+            <Field label="Google Business Profile" hint="Their services, hours and areas — used to build the agent's knowledge.">
+              <Input id="al-gbp" value={draft.operations.googleProfile} onChange={(e) => setOp("googleProfile", e.target.value)} placeholder="Link to their profile" className="h-8 text-sm" />
+            </Field>
+          </FormSection>
+
+          <FormSection title="Going live">
+            <Field label="Talking to the decision maker?">
+              <YesNoSelect id="al-dm" value={draft.operations.decisionMaker} onChange={(v) => setOp("decisionMaker", v)} />
+            </Field>
+            <Field label="Target go-live date" invalid={flag("Go-live date")}>
+              <Input id="al-golive" type="date" value={draft.operations.goLiveDate} onChange={(e) => setOp("goLiveDate", e.target.value)} className="h-8 text-sm" />
+            </Field>
+            <div className="sm:col-span-2">
+              <ReadinessBar operations={draft.operations} />
+            </div>
+          </FormSection>
+
           <FormSection title="Follow-up">
             <Field label="Next step">
               <Input id="al-next" value={draft.nextStep} onChange={(e) => set("nextStep", e.target.value)} placeholder="Send pricing, book a demo…" className="h-8 text-sm" />
@@ -372,5 +431,21 @@ function Field({
       {children}
       {hint && <p className="text-[10px] leading-snug text-muted-foreground">{hint}</p>}
     </div>
+  );
+}
+
+function YesNoSelect({ id, value, onChange }: { id: string; value: YesNoUnsure; onChange: (v: YesNoUnsure) => void }) {
+  return (
+    <Select value={value || "unset"} onValueChange={(v) => onChange(v === "unset" ? "" : (v as YesNoUnsure))}>
+      <SelectTrigger id={id} className="h-8 text-sm">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="unset">Not asked</SelectItem>
+        <SelectItem value="yes">Yes</SelectItem>
+        <SelectItem value="no">No</SelectItem>
+        <SelectItem value="not_sure">Not sure</SelectItem>
+      </SelectContent>
+    </Select>
   );
 }

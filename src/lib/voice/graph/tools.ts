@@ -18,6 +18,7 @@ import {
   bookingNotes,
   bookingPhone,
   isCalcomPhoneRejection,
+  isCalcomPhoneRequired,
   nearestSlotWindow,
   todayInTimezone,
 } from "./calcom-tools.shared";
@@ -344,19 +345,41 @@ async function tryNativeCalcom(
       timeZone: timezone,
       notes: bookingNotes(record.notes, record.address, spokenPhone),
     };
+    // The event type may require a phone (then a missing or invalid one fails the booking) or
+    // only take one for SMS reminders (then an invalid one fails it too). Book without a number
+    // Cal.com won't accept when it's optional — it's in the notes — and when it's required, tell
+    // the flow to ask for it again with the country code (`needs_phone`).
     let booked;
     try {
       booked = await createBooking(apiKey, booking);
     } catch (err) {
-      // Cal.com rejects the whole booking over a phone it can't validate (SMS reminders). The
-      // number is in the notes, so book without it rather than lose the visit.
-      if (!booking.phone || !isCalcomPhoneRejection(errMessage(err))) throw err;
-      booked = await createBooking(apiKey, { ...booking, phone: undefined });
+      let message = errMessage(err);
+      if (booking.phone && isCalcomPhoneRejection(message) && !isCalcomPhoneRequired(message)) {
+        try {
+          booked = await createBooking(apiKey, { ...booking, phone: undefined });
+        } catch (retryErr) {
+          message = errMessage(retryErr);
+          if (!isCalcomPhoneRequired(message)) throw retryErr;
+        }
+      } else if (!isCalcomPhoneRequired(message)) {
+        throw err;
+      }
+      if (!booked) {
+        return {
+          ok: false,
+          output: JSON.stringify({
+            error: "The calendar needs a valid phone number for this booking. Ask for the caller's number including the country code, then book again.",
+            needs_phone: "yes",
+            phone_tried: booking.phone ?? spokenPhone,
+          }),
+        };
+      }
     }
     return {
       ok: true,
       output: JSON.stringify({
         confirmation_message: `Booked for ${booked.startTime}.`,
+        needs_phone: "no",
         booking_id: booked.uid,
         meeting_url: booked.meetingUrl ?? null,
       }),

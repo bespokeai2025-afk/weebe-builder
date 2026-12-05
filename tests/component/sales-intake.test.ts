@@ -146,3 +146,54 @@ describe("editing the integration list", () => {
     ]);
   });
 });
+
+import { cleanOperations, deploymentReadiness, EMPTY_OPERATIONS } from "@/lib/leads/sales-intake.shared";
+
+describe("how the client operates", () => {
+  it("is cleaned: trimmed, counts as digits, only known yes/no answers, a real date", () => {
+    expect(
+      cleanOperations({
+        openingHours: "  Mon–Fri   8–5 ",
+        callsPerWeek: "about 40",
+        canForwardCalls: "maybe",
+        decisionMaker: "yes",
+        goLiveDate: "next week",
+        junk: "x",
+      }),
+    ).toEqual({ ...EMPTY_OPERATIONS, openingHours: "Mon–Fri 8–5", callsPerWeek: "40", decisionMaker: "yes" });
+  });
+
+  it("says what's still needed to go live", () => {
+    expect(deploymentReadiness(EMPTY_OPERATIONS).ready).toEqual([]);
+    const r = deploymentReadiness({
+      ...EMPTY_OPERATIONS,
+      openingHours: "Mon–Fri 8–5",
+      businessNumber: "0113 496 0000",
+      canForwardCalls: "not_sure",
+      enquiryContact: "office@example.com",
+    });
+    expect(r.ready).toEqual(["Opening hours", "Business number", "Where to send enquiries"]);
+    expect(r.missing).toEqual(["Call forwarding confirmed", "Decision maker on board", "Go-live date"]);
+  });
+
+  it("is saved with the lead, read back, and checked on the form", () => {
+    const d = filled({ operations: { ...EMPTY_OPERATIONS, openingHours: "9–5", canForwardCalls: "yes", goLiveDate: "2026-12-20" } });
+    const intake = salesIntakeFromDraft(d);
+    expect(readSalesIntake({ sales_intake: JSON.parse(JSON.stringify(intake)) })?.operations).toEqual(intake.operations);
+    expect(salesIntakeAsText(intake)).toContain("Can forward calls: Yes");
+    expect(invalidSalesLeadFields(filled({ operations: { ...EMPTY_OPERATIONS, goLiveDate: "soon", callsPerWeek: "lots" } }))).toEqual([
+      "Go-live date",
+      "Calls per week",
+    ]);
+  });
+
+  it("reads old leads saved before these fields existed", () => {
+    expect(readSalesIntake({ sales_intake: { industry: "Retail" } })?.operations).toEqual(EMPTY_OPERATIONS);
+  });
+
+  it("offers the workspace's own lists for the dropdowns", () => {
+    const opts = buildSalesIntakeOptions([], [], null, readSalesIntakeLists({ phoneSetups: ["Mobile", "VoIP"] }));
+    expect(opts.phoneSetups).toEqual(["Mobile", "VoIP"]);
+    expect(opts.outOfHours).toEqual([]);
+  });
+});
