@@ -182,6 +182,8 @@ function handleConnection(ws: WebSocket, _ctx: VoiceGatewayContext): void {
       });
   }
 
+  let callerHungUp = false;
+
   ws.on("message", (raw: import("ws").RawData) => {
     // A throw here would escape every handler and take the process down with all live calls.
     try {
@@ -203,6 +205,12 @@ function handleConnection(ws: WebSocket, _ctx: VoiceGatewayContext): void {
     // pre-buffered audio drains in the browser (up to ~15 s of silence).
     if (msg.type === "ping") {
       safeSend(ws, { type: "pong" });
+      return;
+    }
+
+    // The browser says so when the caller presses End; any other close is a dropped connection.
+    if (msg.type === "hangup") {
+      callerHungUp = true;
       return;
     }
 
@@ -241,8 +249,11 @@ function handleConnection(ws: WebSocket, _ctx: VoiceGatewayContext): void {
     } catch (err) {
       console.error(`${LOG} session close failed: ${(err as Error).message}`);
     }
-    // Idempotent, so a graph that already ended the call does not report twice.
-    void session?.lifecycle?.ended("user_hangup")?.catch((err: Error) =>
+    // Idempotent, so a graph that already ended the call does not report twice. "user_hangup" only
+    // when the caller said so: a silent close used to be recorded as the caller hanging up, which
+    // hid dropped connections (network, a sleeping laptop, a closed tab).
+    if (!callerHungUp) console.warn(`${LOG} connection closed without a hang-up — recording it as connection_lost`);
+    void session?.lifecycle?.ended(callerHungUp ? "user_hangup" : "connection_lost")?.catch((err: Error) =>
       console.error(`${LOG} lifecycle end failed: ${err.message}`),
     );
     console.log(`${LOG} connection closed`);

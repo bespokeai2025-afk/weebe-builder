@@ -17,7 +17,8 @@ import { toast } from "sonner";
 import { useBuilderStore } from "@/lib/builder/store";
 import { SaveAsTemplateDialog } from "@/components/builder/SaveAsTemplateDialog";
 import { BuilderVersionMenu } from "@/components/builder/BuilderVersionMenu";
-import { upsertMyAgent } from "@/lib/agents/agents.functions";
+import { AGENT_CHANGED_ELSEWHERE, upsertMyAgent } from "@/lib/agents/agents.functions";
+import { useOpenAgentInBuilder } from "@/components/agents/useOpenAgentInBuilder";
 import { cn } from "@/lib/utils";
 import { restartTour } from "@/components/onboarding/useOnboarding";
 import { useRelativeTime } from "@/lib/use-relative-time";
@@ -59,6 +60,14 @@ function BuilderPage() {
   const [deployChecklistOpen, setDeployChecklistOpen] = useState(false);
   const savedRelTime = useRelativeTime(lastSavedAt, { short: true, fallback: "Not saved" });
   const saveAgent = useServerFn(upsertMyAgent);
+  // Set when a save was refused because the agent changed elsewhere; auto-save waits for a reload.
+  const conflictRef = useRef(false);
+  const { open: openAgent } = useOpenAgentInBuilder();
+  // A newer version loaded (Reload, or our own save) ends the pause.
+  const agentVersion = useBuilderStore((s) => s.agentVersion);
+  useEffect(() => {
+    conflictRef.current = false;
+  }, [agentVersion]);
   const currentAgentRowId = useBuilderStore((s) => s.currentAgentRowId);
   const channelType = useBuilderStore((s) => s.settings.channelType);
   const isDirty = useBuilderStore((s) => s.isDirty);
@@ -75,7 +84,7 @@ function BuilderPage() {
         await s.recordFlowVersion(opts?.silent ? "Autosave" : "Saved");
         const snap = useBuilderStore.getState();
         const sentAgentId = (snap.settings as { agentId?: string }).agentId ?? null;
-        const { id, retellAgentId } = await saveAgent({
+        const { id, retellAgentId, updatedAt } = await saveAgent({
           data: {
             id: snap.currentAgentRowId ?? undefined,
             retellAgentId: (snap.settings as { agentId?: string }).agentId ?? null,
@@ -84,8 +93,10 @@ function BuilderPage() {
             settings: snap.settings as never,
             variables: snap.variables as never,
             costSeconds: snap.testCallTotalSec,
+            expectedUpdatedAt: snap.currentAgentRowId ? snap.agentVersion : null,
           },
         });
+        conflictRef.current = false;
         const latest = useBuilderStore.getState();
         // Adopt the saved row's id — new, or replacing a stale id the server could not find —
         // unless the user has switched to another agent while this save was in flight.
@@ -98,13 +109,27 @@ function BuilderPage() {
             settings: { ...st.settings, agentId: retellAgentId ?? undefined },
           }));
         }
+        if (latest.currentAgentRowId === id && updatedAt) latest.setAgentVersion(updatedAt);
         if (latest.editRevision === revisionAtStart) latest.bumpSaveVersion();
         setLastSavedAt(Date.now());
         if (!opts?.silent) {
           toast.success("Agent saved", { description: s.settings.agentName });
         }
       } catch (e) {
-        toast.error("Save failed", { description: (e as Error).message });
+        const message = (e as Error).message ?? "";
+        if (message.includes(AGENT_CHANGED_ELSEWHERE)) {
+          // Stop auto-saving over the newer version until the user decides.
+          conflictRef.current = true;
+          const agentId = useBuilderStore.getState().currentAgentRowId;
+          toast.error("This agent was changed somewhere else", {
+            id: "agent-changed-elsewhere",
+            duration: Infinity,
+            description: "Reload to get the latest version. Your edits here weren't saved, so nothing was overwritten.",
+            action: agentId ? { label: "Reload", onClick: () => void openAgent(agentId) } : undefined,
+          });
+        } else {
+          toast.error("Save failed", { description: message });
+        }
       } finally {
         savingRef.current = false;
         setSaving(false);
@@ -125,7 +150,7 @@ function BuilderPage() {
   }, [handleSave]);
 
   useEffect(() => {
-    if (!isDirty || !currentAgentRowId) return;
+    if (!isDirty || !currentAgentRowId || conflictRef.current) return;
     const t = window.setTimeout(() => {
       void handleSave({ silent: true });
     }, 3000);

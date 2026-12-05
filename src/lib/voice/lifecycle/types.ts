@@ -42,7 +42,9 @@ export type DisconnectionReason =
   | "error_frontend_corrupted_payload"
   | "error_unknown"
   /** The server was replaced (a deploy) while the call was still running. */
-  | "server_restart";
+  | "server_restart"
+  /** The caller's connection closed without them hanging up (network drop, tab closed, device asleep). */
+  | "connection_lost";
 
 export interface RetellCallAnalysis {
   call_summary?: string | null;

@@ -12,6 +12,7 @@ export async function runCascadeVoiceTestCall(session: TestCallSession): Promise
     activeSourceNodesRef,
     audioCtxRef,
     callEndFiredRef,
+    endReasonRef,
     captureSinkRef,
     clearDebugEvents,
     currentAgentRowId,
@@ -177,6 +178,8 @@ export async function runCascadeVoiceTestCall(session: TestCallSession): Promise
     // ── Audio + mic capture BEFORE WebSocket (HyperStream pattern) ─────────
     // Worklet setup yields the event loop; doing it after WS open drops early
     // relay messages. Mic is acquired on click; capture is gated until relay.connected.
+    // A new call: forget how the previous one ended.
+    endReasonRef.current = undefined;
     const audioCtx = new AudioContext({ sampleRate: 24000 });
     audioCtxRef.current = audioCtx;
     nextPlayTimeRef.current = 0;
@@ -426,10 +429,35 @@ export async function runCascadeVoiceTestCall(session: TestCallSession): Promise
       // Keep-alive: send a ping every 5 s so the reverse-proxy never sees an
       // idle connection and closes it (happens when EL streams audio quickly,
       // leaving a ~15 s gap where neither side sends anything).
+      let lastMicCount = -1;
+      let micQuietFor = 0;
+      let micWarned = false;
       wsPingRef.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "ping" }));
         }
+        // Mic watchdog: the browser streams the mic continuously, so no new chunks means capture
+        // stopped (device unplugged or taken by another app, audio paused in a background tab). The
+        // agent then hears nothing and the call looks like it "just ended".
+        if (!captureLive) return;
+        if (micChunkCount === lastMicCount) {
+          micQuietFor += 5;
+          if (micQuietFor >= 5 && !micWarned) {
+            micWarned = true;
+            console.warn("[elv-relay] no mic audio for 5s — trying to resume audio");
+            emitDebug("error", "Microphone stopped sending audio");
+            toast.warning("Your microphone stopped sending audio", {
+              id: "mic-stalled",
+              description: "The agent can't hear you. Keep this tab in front and check your microphone.",
+            });
+            void audioCtxRef.current?.resume().catch(() => {});
+          }
+        } else {
+          if (micWarned) toast.dismiss("mic-stalled");
+          micWarned = false;
+          micQuietFor = 0;
+        }
+        lastMicCount = micChunkCount;
       }, 5000);
     };
 
@@ -579,6 +607,7 @@ export async function runCascadeVoiceTestCall(session: TestCallSession): Promise
 
       if (msg.type === "call.ended") {
         console.log(`[elv-relay] call ended by flow (${String(msg.reason ?? "")})`);
+        if (endReasonRef.current !== "user_hangup") endReasonRef.current = "agent_hangup";
         return;
       }
 
@@ -616,6 +645,15 @@ export async function runCascadeVoiceTestCall(session: TestCallSession): Promise
 
     ws.onclose = (ev) => {
       console.log(`[elv-relay] ws.onclose code=${ev.code} wasClean=${ev.wasClean}`);
+      // Neither the caller (End) nor the flow ended it: the connection dropped. Say so, rather than
+      // the call just stopping.
+      if (endReasonRef.current !== "user_hangup" && endReasonRef.current !== "agent_hangup") {
+        endReasonRef.current = "connection_lost";
+        emitDebug("error", `Connection to the voice server closed (code ${ev.code})`);
+        toast.error("The call disconnected", {
+          description: "The connection to the voice server dropped. Check your internet connection and keep this tab open during the call.",
+        });
+      }
       recordCurrentCallCost();
       setInCall(false);
       setActiveNode(null);

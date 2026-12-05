@@ -32,6 +32,8 @@ export function useOpenAgentInBuilder() {
         settings: settings as never,
         variables: variables as never,
         agentRowId: row.id,
+        // Saves send this back, so an older copy can't overwrite a newer one.
+        agentVersion: (row as { updated_at?: string | null }).updated_at ?? null,
       });
       // Explicitly restore voice provider fields so the builder sidebar
       // always shows the engine card that was saved, not the previous
@@ -70,6 +72,7 @@ export function useOpenAgentInBuilder() {
       if (row.retell_agent_id) {
         useBuilderStore.getState().setSettings({ agentId: row.retell_agent_id });
       }
+      toast.dismiss("agent-changed-elsewhere");
       toast.success("Agent loaded", { description: row.name });
       navigate({ to: "/builder", search: { new: undefined } });
     } catch (e) {

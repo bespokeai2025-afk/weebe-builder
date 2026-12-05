@@ -48,6 +48,13 @@ interface State {
   pendingAddVariable: boolean;
   /** Row id of the currently-loaded saved agent (null = unsaved new flow). */
   currentAgentRowId: string | null;
+  /**
+   * The saved agent's `updated_at` this copy was loaded from (or last saved as). Saves send it so the
+   * server can refuse to overwrite a newer version — a builder tab left open, or browser storage
+   * restoring an old flow, used to silently replace changes made since. Null when unknown.
+   */
+  agentVersion: string | null;
+  setAgentVersion: (version: string | null) => void;
   /** Bumped whenever the whole graph is replaced (import/clear) so the canvas can re-fit. */
   flowVersion: number;
   /** True when canvas/settings/variables differ from the last successful save. */
@@ -109,6 +116,8 @@ interface State {
     settings?: Partial<BuilderSettings>;
     variables?: BuilderVariable[];
     agentRowId?: string | null;
+    /** The loaded row's `updated_at`, when known (see `agentVersion`). */
+    agentVersion?: string | null;
     /** Drop the previous agent's prompt, snapshot, and extras. Required on JSON/PDF import. */
     replaceSettings?: boolean;
   }) => void;
@@ -290,6 +299,7 @@ export const useBuilderStore = create<State>()(
       activeNodeId: null,
       pendingAddVariable: false,
       currentAgentRowId: null,
+      agentVersion: null,
       flowVersion: 0,
       saveVersion: 0,
       isDirty: false,
@@ -795,6 +805,7 @@ export const useBuilderStore = create<State>()(
           settings: { ...defaultSettings, channelType },
           variables: [],
           currentAgentRowId: null,
+      agentVersion: null,
           selectedNodeId: null,
           activeNodeId: null,
           flowVersion: get().flowVersion + 1,
@@ -831,6 +842,8 @@ export const useBuilderStore = create<State>()(
           variables: data.variables ?? (data.replaceSettings ? [] : get().variables),
           currentAgentRowId:
             data.agentRowId === undefined ? get().currentAgentRowId : data.agentRowId,
+          agentVersion:
+            data.agentVersion !== undefined ? data.agentVersion : data.agentRowId === undefined ? get().agentVersion : null,
           selectedNodeId: null,
           flowVersion: get().flowVersion + 1,
           isDirty: false,
@@ -841,6 +854,7 @@ export const useBuilderStore = create<State>()(
         void get().compactHistory();
       },
       setCurrentAgentRowId: (id) => set({ currentAgentRowId: id }),
+      setAgentVersion: (version) => set({ agentVersion: version }),
       bumpSaveVersion: () => set({ saveVersion: get().saveVersion + 1, isDirty: false }),
       preAutoLayoutPositions: null,
       autoLayout: () => {
@@ -930,6 +944,7 @@ export const useBuilderStore = create<State>()(
         variables: s.variables,
         testCallTotalSec: s.testCallTotalSec,
         currentAgentRowId: s.currentAgentRowId,
+        agentVersion: s.agentVersion,
       }),
       onRehydrateStorage: () => () => {
         resetHistory();

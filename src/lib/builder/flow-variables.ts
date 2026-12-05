@@ -132,6 +132,22 @@ export function collectFlowVariables(
       }
     }
 
+    // A rule on a tool step's own exits ("{{booking_id}}", "{{needs_phone}} == \"yes\"") reads that
+    // tool's result — the variable comes from the tool, so it is defined there.
+    if (d.kind === "function") {
+      for (const t of d.transitions ?? []) {
+        for (const name of referencedTemplateVars(String(t.condition ?? ""))) {
+          pushUnique(out, seen, {
+            name,
+            source: "http",
+            description: `From the result of "${label}"`,
+            nodeId: n.id,
+            nodeLabel: label,
+          });
+        }
+      }
+    }
+
     if (d.kind === "wa_extract_var" && d.extractVarName) {
       pushUnique(out, seen, {
         name: String(d.extractVarName),

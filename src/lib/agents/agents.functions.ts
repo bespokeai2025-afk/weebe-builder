@@ -28,6 +28,9 @@ function isArchivedAgent(settings: unknown): boolean {
 }
 
 /** List the signed-in user's saved agents. */
+/** Prefix on the error a save gets when the agent changed since this copy was loaded. */
+export const AGENT_CHANGED_ELSEWHERE = "[agent-changed-elsewhere]";
+
 export const listMyAgents = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -417,11 +420,26 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
       settings: Json;
       variables: Json;
       costSeconds?: number;
+      /** The `updated_at` this copy was loaded from; a newer saved version makes the save refuse. */
+      expectedUpdatedAt?: string | null;
     }) => input,
   )
   .handler(async ({ context, data }) => {
     const { supabase, userId, workspaceId } = context;
     if (!workspaceId) throw new Error("No active workspace");
+
+    // Don't let an old copy overwrite a newer one: a builder tab left open (or a flow restored from
+    // browser storage) used to auto-save over changes made since — elsewhere, or by another person.
+    if (data.id && data.expectedUpdatedAt) {
+      const { data: current } = await supabase.from("agents").select("updated_at").eq("id", data.id).maybeSingle();
+      const saved = current?.updated_at ? Date.parse(current.updated_at as string) : NaN;
+      const expected = Date.parse(data.expectedUpdatedAt);
+      if (Number.isFinite(saved) && Number.isFinite(expected) && saved > expected + 1000) {
+        throw new Error(
+          `${AGENT_CHANGED_ELSEWHERE} This agent was changed somewhere else after you opened it. Reload it to get the latest version — saving now would overwrite those changes.`,
+        );
+      }
+    }
 
     // If voice_provider is OPENAI_REALTIME, compile function nodes into the
     // OpenAI Realtime tool-calling schema and store it in settings.openaiSchema.
@@ -478,18 +496,20 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
     };
 
     let savedId: string | null = null;
+    let savedAt: string | null = null;
     if (data.id) {
       const { data: row, error } = await supabase
         .from("agents")
         .update(base)
         .eq("id", data.id)
-        .select("id")
+        .select("id, updated_at")
         .maybeSingle();
       if (error) throw new Error(error.message);
       // No row matched: the builder is holding an id this database doesn't have (or can't show this
       // user) — e.g. a flow kept in the browser from another Supabase project. Save it as a new
       // agent below instead of reporting a save that wrote nothing.
       savedId = (row?.id as string) ?? null;
+      savedAt = (row?.updated_at as string | undefined) ?? null;
     }
     if (!savedId) {
       // Before inserting, check for an existing row with the same Retell agent ID
@@ -509,10 +529,11 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
           .from("agents")
           .update(base)
           .eq("id", existingId)
-          .select("id")
+          .select("id, updated_at")
           .maybeSingle();
         if (error) throw new Error(error.message);
         savedId = (row?.id as string) ?? existingId;
+        savedAt = (row?.updated_at as string | undefined) ?? null;
       } else {
         // Brand-new agent — enforce the package's agent limit.
         const { requireResourceCapacity } = await import("@/lib/packages/entitlements.server");
@@ -520,14 +541,15 @@ export const upsertMyAgent = createServerFn({ method: "POST" })
         const { data: row, error } = await supabase
           .from("agents")
           .insert(base)
-          .select("id")
+          .select("id, updated_at")
           .maybeSingle();
         if (error) throw new Error(error.message);
         savedId = row!.id as string;
+        savedAt = (row?.updated_at as string | undefined) ?? null;
       }
     }
 
-    return { id: savedId as string, retellAgentId };
+    return { id: savedId as string, retellAgentId, updatedAt: savedAt };
   });
 
 /** Add seconds to an agent's cost counter (atomic-ish increment via read-modify-write). */

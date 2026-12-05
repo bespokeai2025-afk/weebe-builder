@@ -311,6 +311,7 @@ export function RetellDeployDialog({
     return () => {
       clientRef.current?.stopCall();
       clientRef.current = null;
+      sendRelayHangup(wsRelayRef.current);
       wsRelayRef.current?.close();
       wsRelayRef.current = null;
       processorRef.current?.disconnect();
@@ -720,7 +721,8 @@ export function RetellDeployDialog({
     // OmniVoice (Retell) path
     clientRef.current?.stopCall();
     clientRef.current = null;
-    // HyperStream (WebSocket relay) path
+    // HyperStream (WebSocket relay) path — tell the server this is a hang-up, not a dropped line.
+    sendRelayHangup(wsRelayRef.current);
     wsRelayRef.current?.close();
     wsRelayRef.current = null;
     processorRef.current?.disconnect();
@@ -1329,4 +1331,13 @@ export function RetellDeployDialog({
       )}
     </>
   );
+}
+
+/** Tell a voice relay the caller is hanging up, so the call isn't recorded as a dropped connection. */
+function sendRelayHangup(ws: WebSocket | null): void {
+  try {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "hangup" }));
+  } catch {
+    /* closing anyway */
+  }
 }

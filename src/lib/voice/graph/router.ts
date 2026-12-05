@@ -486,6 +486,22 @@ function startsWithNegative(t: string): boolean {
   return /^(no|nope|nah|not really|negative|pass)\b/i.test(t);
 }
 
+/**
+ * A reply that opens with "no" but goes on to say what the caller does want — "No, I want a
+ * carpentry job", "no, it ends 9001". That's an answer or a correction, not a plain no, so it must
+ * not be matched to whichever condition happens to contain "no"/"not" ("electrics … not working").
+ * A short polite tail ("no thanks", "no, not really", "nope, sorry") is still just a no.
+ */
+export function carriesMoreThanANo(t: string): boolean {
+  const rest = t
+    .replace(/^(no|nope|nah|not really|negative|pass)\b[\s,.!?-]*/i, "")
+    .replace(/[.!?]+$/g, "")
+    .trim();
+  if (!rest) return false;
+  if (/^(thanks?|thank you|sorry|not really|not now|not at the moment|not yet|i'?m (good|fine|ok(ay)?)|it'?s fine|that'?s (fine|ok(ay)?)|i don'?t|i do not|not interested|never mind)$/i.test(rest)) return false;
+  return true;
+}
+
 /** Edge condition that ends the call or opts the caller out — must not match on generic data answers. */
 export function edgeIsTerminalOrOptOutCondition(condition: string): boolean {
   const c = condition.toLowerCase();
@@ -869,7 +885,7 @@ export function tryHeuristicEdgeIndex(
   for (let i = 0; i < conditions.length; i++) {
     const c = conditions[i]?.toLowerCase() ?? "";
     if (!c) continue;
-    if ((NO.test(t) || startsWithNegative(t)) && /\b(no|negative|declin|reject|not|unavailable|refus)\b/.test(c)) {
+    if ((NO.test(t) || (startsWithNegative(t) && !carriesMoreThanANo(t))) && /\b(no|negative|declin|reject|not|unavailable|refus)\b/.test(c)) {
       return i;
     }
     if (CONTINUE.test(t) && /\b(continue|proceed|next|move on|go ahead)\b/.test(c)) {

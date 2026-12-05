@@ -1317,7 +1317,12 @@ export class ConversationVm {
    * Global nodes are checked first — they are the flow's interrupt handlers, so a
    * request to reach a human must win over the current step's own edges.
    */
-  private async *afterUserTurn(): AsyncGenerator<VmDirective> {
+  /**
+   * Route the caller's latest reply from the current step.
+   * `globalsChecked`: the global nodes were already checked for this same reply (we're re-routing
+   * it from the step a return-to-previous global node handed back to), so don't pay for it twice.
+   */
+  private async *afterUserTurn(globalsChecked = false): AsyncGenerator<VmDirective> {
     const node = this.currentNode();
     this.latencyHooks.onRouteStart?.();
 
@@ -1327,7 +1332,7 @@ export class ConversationVm {
 
     const ctx = this.routeContext(node);
 
-    if (this.compiled.globalNodes.length > 0) {
+    if (this.compiled.globalNodes.length > 0 && !globalsChecked) {
       this.turnTrace?.mark("graph_route_global_start");
       const globalRoute = await selectGlobalNode(this.compiled.globalNodes, ctx, this.llm);
       this.turnTrace?.recordRoute("global", globalRoute.method);
@@ -1508,10 +1513,19 @@ export class ConversationVm {
     // A node with nowhere to go has finished its job. If we got here through a
     // `return_to_previous` global jump, that is the moment to unwind — otherwise
     // the interrupt handler would repeat itself every turn.
+    // Their reply to the interrupt step belongs to the step they left: route it from there. Re-running
+    // that step instead re-said its line (a whole greeting, verbatim) and dropped what they'd just
+    // said — "can I book a visit?" after a question was answered with the greeting again.
     const hasExit = (node.edges ?? []).some((e) => e.destination_node_id);
     if (!hasExit && this.returnStack.length > 0) {
-      yield* this.advance(this.returnStack.pop()!);
-      return;
+      const back = this.returnStack.pop()!;
+      if (this.compiled.nodes.has(back)) {
+        this.log(`back from "${node.id}" to "${back}" — routing the caller's reply from there`);
+        if (this.currentNodeId) this.previousNodeId = this.currentNodeId;
+        this.currentNodeId = back;
+        yield* this.afterUserTurn(true);
+        return;
+      }
     }
 
     // No edge matched — stay on this step. Static nodes may re-speak verbatim;
@@ -1547,6 +1561,26 @@ export class ConversationVm {
       return;
     }
     if (responseModeFromInstruction(node.instruction?.type) !== "llm") {
+      // A fixed line the caller has already heard isn't read out again word for word (a repair —
+      // "sorry, what?" — replays it above). Reply to what they said and ask again in fresh words.
+      const line = interpolateStaticSpeech(String(node.instruction?.text ?? ""), this.variables).trim();
+      if (line) {
+        this.log(`routing miss on "${node.id}" — fixed line already heard, replying in fresh words`);
+        const rephrase = {
+          ...node,
+          instruction: {
+            type: "prompt",
+            text:
+              `The caller has already heard this step's line: "${line}". Don't say it again. ` +
+              "Reply briefly to what they just said (answer it if they asked something), then ask for what this line was asking, in fresh words.",
+          },
+        } as FlowNode;
+        this.keepSpeculativeFor(node.id);
+        yield* this.yieldSpeech(rephrase);
+        this.awaiting = "user";
+        yield this.awaitUserDirective(node.id);
+        return;
+      }
       yield* this.advance(node.id);
       return;
     }

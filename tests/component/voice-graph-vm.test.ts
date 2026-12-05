@@ -978,7 +978,7 @@ describe("ConversationVm conversation flow", () => {
     expect(vm.nodeId).toBe("name");
   });
 
-  it("takes another turn on the same node when no transition condition is met", async () => {
+  it("takes another turn on the same node when no transition condition is met — in fresh words, not the line again", async () => {
     const llm = fakeLlm({ classify: () => -1 });
     const vm = new ConversationVm({
       flow: flowOf([say("ask", "What is your account number?", [edge("e1", "done", "gave a number")]), say("done", "Thanks")]),
@@ -988,8 +988,23 @@ describe("ConversationVm conversation flow", () => {
     await drain(vm.run({ type: "begin" }));
     const out = await drain(vm.run({ type: "user_utterance", text: "who is this?" }));
 
-    expect(speech(out)).toEqual(["What is your account number?"]);
+    // A fixed line the caller already heard isn't re-read verbatim: the reply is generated, answering
+    // what they said and asking again.
+    expect(speech(out)).toEqual(["[streamed]"]);
+    const prompt = JSON.stringify(llm.calls.generate.at(-1));
+    expect(prompt).toContain("What is your account number?");
+    expect(prompt).toContain("Don't say it again");
     expect(vm.nodeId).toBe("ask");
+  });
+
+  it("still replays a fixed line word for word when the caller asks for it again", async () => {
+    const vm = new ConversationVm({
+      flow: flowOf([say("ask", "What is your account number?", [edge("e1", "done", "gave a number")]), say("done", "Thanks")]),
+      llm: fakeLlm({ classify: () => -1 }),
+    });
+    await drain(vm.run({ type: "begin" }));
+    const out = await drain(vm.run({ type: "user_utterance", text: "pardon?" }));
+    expect(speech(out)).toEqual(["What is your account number?"]);
   });
 
   it("waits silently on prompt nodes when routing misses instead of improvising", async () => {
@@ -1021,6 +1036,7 @@ describe("ConversationVm conversation flow", () => {
   });
 
   it("clarifies a vacant/rented mishear instead of leaving the node", async () => {
+    const tenureLlm = fakeLlm({ classify: () => -1 });
     const vm = new ConversationVm({
       flow: flowOf([
         say("tenure", "Is the property currently vacant or rented?", [
@@ -1030,12 +1046,14 @@ describe("ConversationVm conversation flow", () => {
         say("next", "Thanks"),
         say("rent", "Rented ok"),
       ]),
-      llm: fakeLlm({ classify: () => -1 }),
+      llm: tenureLlm,
     });
 
     await drain(vm.run({ type: "begin" }));
     const out = await drain(vm.run({ type: "user_utterance", text: "It is weekend." }));
-    expect(speech(out).join(" ")).toMatch(/vacant/i);
+    expect(speech(out)).toHaveLength(1);
+    // The clarifying reply is generated from the node's own question.
+    expect(JSON.stringify(tenureLlm.calls.generate.at(-1))).toMatch(/vacant or rented/i);
     expect(vm.nodeId).toBe("tenure");
   });
 
@@ -1318,7 +1336,7 @@ describe("ConversationVm conversation flow", () => {
     expect(vm.getTranscript().map((m) => `${m.role}:${m.content}`)).toEqual([
       "assistant:Hello",
       "user:hi there",
-      "assistant:Hello",
+      "assistant:a generated line",
     ]);
   });
 });
@@ -2048,12 +2066,34 @@ describe("ConversationVm global nodes", () => {
     const vm = new ConversationVm({ flow: flowWithGlobal(true), llm, hooks: { log: () => {} } });
 
     await drain(vm.run({ type: "begin" }));
-    await drain(vm.run({ type: "user_utterance", text: "a person please" }));
-    // The global node has no outgoing edges, so the next turn unwinds to "ask".
+    await drain(vm.run({ type: "user_utterance", text: "can I speak to a human" }));
+    expect(vm.nodeId).toBe("human");
+    // The global node has no outgoing edges, so the next reply is routed from "ask" — the step the
+    // caller left — rather than re-running it. Nothing matches here, so "ask" replies in fresh words.
+    const classifiedBefore = llm.calls.classify.length;
     const out = await drain(vm.run({ type: "user_utterance", text: "actually never mind" }));
 
-    expect(speech(out)).toEqual(["How can I help?"]);
+    expect(speech(out)).toEqual(["[streamed]"]);
+    expect(JSON.stringify(llm.calls.generate.at(-1))).toContain("How can I help?");
     expect(vm.nodeId).toBe("ask");
+    // Globals were already checked for this reply; only the edge check from "ask" is new.
+    expect(llm.calls.classify.length - classifiedBefore).toBeLessThanOrEqual(2);
+  });
+
+  it("after a return-to-previous global node, moves on from the step the caller left when their reply answers it", async () => {
+    const llm = fakeLlm({
+      classify: (_m, choices) =>
+        choices.includes("caller asks for a human") ? (choices.length > 2 ? -1 : 0) : choices.indexOf("the caller is finished"),
+    });
+    const vm = new ConversationVm({ flow: flowWithGlobal(true), llm, hooks: { log: () => {} } });
+    await drain(vm.run({ type: "begin" }));
+    // Into the global node…
+    await drain(vm.run({ type: "user_utterance", text: "can I speak to a human" }));
+    expect(vm.nodeId).toBe("human");
+    // …and the caller's next reply is routed from "ask": it matches "finished", so the call moves on.
+    const out = await drain(vm.run({ type: "user_utterance", text: "I'm finished, thanks" }));
+    expect(speech(out)).toEqual(["Thanks"]);
+    expect(vm.nodeId).toBe("done");
   });
 
   it("leaves the scripted path alone when no global condition matches", async () => {
