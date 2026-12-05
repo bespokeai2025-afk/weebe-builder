@@ -149,3 +149,47 @@ describe("Cal.com v2 client", () => {
     expect(calls[1]!.url.pathname).toBe("/v2/bookings/bk_1/cancel");
   });
 });
+
+describe("booking with a spoken phone number", () => {
+  const tools = [
+    { tool_id: "book_appointment", type: "book_appointment_cal", cal_api_key: "cal_live_x", event_type_id: 5, timezone: "Europe/London", phone_country_code: "44" },
+  ];
+  const book = (phone: string) =>
+    createVmHooks({ tools }).executeTool({
+      toolId: "book_appointment",
+      toolName: "book_appointment_cal",
+      toolType: "local",
+      args: { start: "2026-12-07T09:45:00Z", name: "Ada", email: "ada@example.com", phone },
+      variables: {},
+    });
+  const sentPhones: Array<string | undefined> = [];
+  function calAcceptsOnly(valid: string) {
+    sentPhones.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const phone = JSON.parse(String(init.body)).attendee?.phoneNumber as string | undefined;
+        sentPhones.push(phone);
+        if (phone === valid) return new Response(JSON.stringify({ status: "success", data: { uid: "bk1", start: "2026-12-07T09:45:00Z" } }), { status: 201 });
+        const message = phone ? "attendeePhoneNumber invalid_number" : "Missing attendee phone number - it is required by the event type";
+        return new Response(JSON.stringify({ status: "error", error: { message } }), { status: 400 });
+      }),
+    );
+  }
+
+  it("tries the number as already international when the agent's country code makes it invalid", async () => {
+    calAcceptsOnly("+919964919000");
+    const out = await book("91 9964 919 000");
+    expect(out.ok).toBe(true);
+    expect(sentPhones).toEqual(["+44919964919000", "+919964919000"]);
+    expect(JSON.parse(out.output)).toMatchObject({ booking_id: "bk1", needs_phone: "no" });
+  });
+
+  it("asks the flow for the number again when no reading of it is accepted", async () => {
+    calAcceptsOnly("+15550000000");
+    const out = await book("91 9964 919 000");
+    expect(out.ok).toBe(false);
+    expect(JSON.parse(out.output)).toMatchObject({ needs_phone: "yes" });
+    expect(sentPhones).toEqual(["+44919964919000", "+919964919000", undefined]);
+  });
+});

@@ -44,7 +44,7 @@ describe("booking notes", () => {
   });
 });
 
-import { bookingPhone, isCalcomPhoneRejection, isCalcomPhoneRequired } from "@/lib/voice/graph/calcom-tools.shared";
+import { bookingPhone, bookingPhoneCandidates, isCalcomPhoneRejection, isCalcomPhoneRequired } from "@/lib/voice/graph/calcom-tools.shared";
 import { parseEquationGroup, evaluateEquationGroup } from "@/lib/voice/graph/equations.shared";
 
 describe("the phone sent to Cal.com", () => {
@@ -60,6 +60,15 @@ describe("the phone sent to Cal.com", () => {
     expect(bookingPhone("919964919000", "91")).toBe("+919964919000");
     expect(bookingPhone("447700900123")).toBe("+447700900123");
     expect(bookingPhone("7700900123")).toBe("+447700900123");
+  });
+
+  it("keeps the other reading of bare digits, for when Cal.com rejects the first", () => {
+    // Said "91 99649 19000" to an agent set to the UK: +44 first, then as already international.
+    expect(bookingPhoneCandidates("91 9964 919 000", "44")).toEqual(["+44919964919000", "+919964919000"]);
+    expect(bookingPhoneCandidates("919964919000", "91")).toEqual(["+919964919000", "+91919964919000"]);
+    // A trunk 0 or a + leaves only one reading.
+    expect(bookingPhoneCandidates("07700 900123", "44")).toEqual(["+447700900123"]);
+    expect(bookingPhoneCandidates("+91 99649 19000", "44")).toEqual(["+919964919000"]);
   });
 
   it("is left off when it isn't a number at all", () => {

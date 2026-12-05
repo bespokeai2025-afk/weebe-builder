@@ -199,26 +199,35 @@ export function bookingNotes(notes: unknown, address: unknown, phone?: unknown):
 
 
 /**
- * The caller's number in international form for Cal.com, or nothing when there's no usable number.
+ * The ways a spoken number can be read in international form for Cal.com, most likely first, or
+ * none when there's no usable number.
  *
  * "+91 99649 19000" / "0091…" are kept as given. "07700 900123" (a trunk 0) becomes +44 7700 900123
- * with the agent's calling code (or the deployment default). Bare digits are read as already
- * international when they start with that calling code and are long enough to include it, and
- * otherwise as a national number without its 0, so the calling code goes in front. Cal.com checks
- * the result itself; see `isCalcomPhoneRejection` for what happens when it disagrees.
+ * with the agent's calling code (or the deployment default). Bare digits are ambiguous: "91 99649
+ * 19000" may be a national number or one that already starts with its own calling code. The reading
+ * that fits the agent's calling code comes first and the other second, so when Cal.com (which checks
+ * numbers properly) rejects the first, the booking can try the second before asking the caller again.
  */
-export function bookingPhone(raw: unknown, countryCode?: unknown): string | undefined {
+export function bookingPhoneCandidates(raw: unknown, countryCode?: unknown): string[] {
   const s = String(raw ?? "").trim().replace(/[\s().-]/g, "");
-  if (!s || /[a-z]/i.test(s)) return undefined;
+  if (!s || /[a-z]/i.test(s)) return [];
   const cc = String(countryCode ?? "").replace(/\D/g, "") || defaultPhoneCountryCode();
   const digits = s.replace(/\D/g, "");
-  let e164: string;
-  if (s.startsWith("+")) e164 = `+${digits}`;
-  else if (s.startsWith("00")) e164 = `+${digits.slice(2)}`;
-  else if (s.startsWith("0")) e164 = `+${cc}${digits.slice(1)}`;
-  else if (digits.startsWith(cc) && digits.length - cc.length >= 9) e164 = `+${digits}`;
-  else e164 = `+${cc}${digits}`;
-  return /^\+[1-9]\d{7,14}$/.test(e164) ? e164 : undefined;
+  let readings: string[];
+  if (s.startsWith("+")) readings = [`+${digits}`];
+  else if (s.startsWith("00")) readings = [`+${digits.slice(2)}`];
+  else if (s.startsWith("0")) readings = [`+${cc}${digits.slice(1)}`];
+  else {
+    const national = `+${cc}${digits}`;
+    const international = `+${digits}`;
+    readings = digits.startsWith(cc) && digits.length - cc.length >= 9 ? [international, national] : [national, international];
+  }
+  return [...new Set(readings)].filter((e164) => /^\+[1-9]\d{7,14}$/.test(e164));
+}
+
+/** The most likely international form of a spoken number (see `bookingPhoneCandidates`). */
+export function bookingPhone(raw: unknown, countryCode?: unknown): string | undefined {
+  return bookingPhoneCandidates(raw, countryCode)[0];
 }
 
 /** Cal.com requires a phone for this event type and didn't get a usable one. */

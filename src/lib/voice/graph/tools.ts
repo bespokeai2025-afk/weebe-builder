@@ -16,7 +16,7 @@ import { defaultTimezone as deploymentTimezone } from "../engine-config.shared";
 import {
   availabilityWindow,
   bookingNotes,
-  bookingPhone,
+  bookingPhoneCandidates,
   isCalcomPhoneRejection,
   isCalcomPhoneRequired,
   nearestSlotWindow,
@@ -336,44 +336,44 @@ async function tryNativeCalcom(
       };
     }
     const spokenPhone = String(record.phone ?? "").trim();
+    const phones = bookingPhoneCandidates(spokenPhone, tool.phone_country_code);
     const booking = {
       eventTypeId,
       start,
       name: attendeeName,
       email,
-      phone: bookingPhone(spokenPhone, tool.phone_country_code),
       timeZone: timezone,
       notes: bookingNotes(record.notes, record.address, spokenPhone),
     };
-    // The event type may require a phone (then a missing or invalid one fails the booking) or
-    // only take one for SMS reminders (then an invalid one fails it too). Book without a number
-    // Cal.com won't accept when it's optional — it's in the notes — and when it's required, tell
-    // the flow to ask for it again with the country code (`needs_phone`).
+    // The event type may require a phone (then a missing or invalid one fails the booking) or only
+    // take one for SMS reminders (then an invalid one fails it too). On a phone refusal, try the
+    // other reading of the number; then, when the phone is optional, book without it (it's in the
+    // notes); when it's required, tell the flow to ask again with the country code (`needs_phone`).
     let booked;
-    try {
-      booked = await createBooking(apiKey, booking);
-    } catch (err) {
-      let message = errMessage(err);
-      if (booking.phone && isCalcomPhoneRejection(message) && !isCalcomPhoneRequired(message)) {
-        try {
-          booked = await createBooking(apiKey, { ...booking, phone: undefined });
-        } catch (retryErr) {
-          message = errMessage(retryErr);
-          if (!isCalcomPhoneRequired(message)) throw retryErr;
-        }
-      } else if (!isCalcomPhoneRequired(message)) {
-        throw err;
+    let index = 0;
+    let phone: string | undefined = phones[0];
+    for (;;) {
+      try {
+        booked = await createBooking(apiKey, { ...booking, phone });
+        break;
+      } catch (err) {
+        const message = errMessage(err);
+        const required = isCalcomPhoneRequired(message);
+        if (!required && !(phone && isCalcomPhoneRejection(message))) throw err;
+        if (index + 1 < phones.length) phone = phones[++index];
+        else if (phone && !required) phone = undefined;
+        else break;
       }
-      if (!booked) {
-        return {
-          ok: false,
-          output: JSON.stringify({
-            error: "The calendar needs a valid phone number for this booking. Ask for the caller's number including the country code, then book again.",
-            needs_phone: "yes",
-            phone_tried: booking.phone ?? spokenPhone,
-          }),
-        };
-      }
+    }
+    if (!booked) {
+      return {
+        ok: false,
+        output: JSON.stringify({
+          error: "The calendar needs a valid phone number for this booking. Ask for the caller's number including the country code, then book again.",
+          needs_phone: "yes",
+          phone_tried: phones.join(", ") || spokenPhone,
+        }),
+      };
     }
     return {
       ok: true,
